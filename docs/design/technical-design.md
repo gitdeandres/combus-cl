@@ -117,6 +117,7 @@ ingestion_run 1─< ingestion_error
 | `station_price` | Precio **vigente** por estación + combustible + modalidad | PK `(station_code, fuel_code, service_mode)` |
 | `station_price_history` | Cada precio observado, append-only | Ver §5.4 |
 | `ingestion_run` / `ingestion_error` | Bitácora operativa de cada corrida y sus filas rechazadas | Base de las guardas y de `combus health` |
+| `schema_migration` | Migraciones numeradas ya aplicadas | Lo usa `combus migrate` (§13) |
 | `v_station_price` (vista) | `station_price` + `is_stale` | Obsoleto si `source_updated_at` tiene más de 30 días; cambiar el umbral implica reemplazar la vista |
 
 ### 5.3 Decisiones de modelado
@@ -253,6 +254,7 @@ combus-cl/
 │   └── migrations/             # cambios posteriores al primer despliegue
 ├── src/combus/
 │   ├── cli.py                  # Typer: ingest, health, migrate
+│   ├── migrate.py              # aplica schema.sql, seed.sql y db/migrations/
 │   ├── config.py               # pydantic-settings
 │   ├── cne/
 │   │   ├── client.py           # login, token, GET, reintentos
@@ -262,6 +264,7 @@ combus-cl/
 │   ├── runs.py                 # ingestion_run, guardas
 │   └── db.py                   # conexión psycopg
 ├── tests/
+│   ├── conftest.py             # base temporal por test (TEST_DATABASE_URL)
 │   ├── fixtures/               # muestra recortada y anonimizada
 │   ├── test_normalize.py
 │   ├── test_load_idempotent.py # contra Postgres real
@@ -289,7 +292,12 @@ CI en cada PR: `ruff check`, `ruff format --check`, `mypy`, `pytest`. El workflo
 
 - **Frecuencia inicial: cada hora** (`cron: '7 * * * *'`, minuto no redondo para evitar la congestión de GitHub). Es configurable; si el CNE actualiza con menos frecuencia, el corto circuito por hash hace que las corridas redundantes sean casi gratis.
 - Las ejecuciones programadas de GitHub pueden retrasarse minutos y se desactivan tras 60 días sin actividad en el repositorio. Se acepta para v1; si la puntualidad pasa a ser crítica, migrar el job a un contenedor con cron.
-- **Estructura de la base**: con la base vacía, `combus migrate` aplica `db/schema.sql` y `db/seed.sql`. Desde el primer despliegue con datos, cada cambio es un archivo numerado en `db/migrations/` y `db/schema.sql` se actualiza al estado final.
+- **Estructura de la base**: `combus migrate` deja la base al día en una sola transacción, con un lock consultivo contra ejecuciones simultáneas.
+  - *Base vacía*: aplica `db/schema.sql` (siempre el estado final) y marca como aplicadas todas las migraciones existentes, porque ya están reflejadas en él.
+  - *Base inicializada*: aplica en orden las migraciones numeradas pendientes de `db/migrations/`, registradas en `schema_migration`. Si una falla, se revierte todo.
+  - En ambos casos aplica `db/seed.sql`, que es idempotente.
+  - Cada cambio de estructura es un archivo numerado nuevo **y** la actualización de `db/schema.sql` al estado final.
+  - Requiere una conexión con privilegios para `CREATE SCHEMA` y `CREATE EXTENSION`. Los privilegios del rol de la aplicación sobre el schema se definen en la Fase 5.
 - **Respaldos**: los de Supabase según el plan contratado. Como el historial no es regenerable, conviene además un `pg_dump` semanal a almacenamiento externo.
 
 ## 14. Plan por fases
@@ -297,7 +305,7 @@ CI en cada PR: `ruff check`, `ruff format --check`, `mypy`, `pytest`. El workflo
 | Fase | Entregable | Criterio de terminado |
 |---|---|---|
 | **0. Base** | Repo con `pyproject`, `.python-version`, `docker-compose`, CI, `.env.example` | `uv run pytest` verde en CI |
-| **1. Esquema** | `combus migrate` aplicando `db/schema.sql` y `db/seed.sql` | Crea todo en un Postgres limpio y en el proyecto Supabase |
+| **1. Esquema** | `combus migrate` aplicando `db/schema.sql` y `db/seed.sql`, con tests de integración en CI | Crea todo en un Postgres limpio (en CI) y en el proyecto Supabase |
 | **2. Cliente + modelos** | Login, descarga, validación de una muestra | La muestra pasa la validación; tests de reintentos |
 | **3. Normalización + carga** | `combus ingest` contra Postgres local | 2.ª corrida del mismo payload = 0 cambios; 1.817 estaciones y 8.833 precios cargados |
 | **4. Historial + guardas** | §5.4 y §8 | Tests de caída de volumen y de cambio de precio |
