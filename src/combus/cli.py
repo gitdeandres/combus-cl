@@ -30,7 +30,8 @@ def migrate(
     ] = DEFAULT_DB_DIR,
 ) -> None:
     """Crea o actualiza la estructura de la base de datos."""
-    settings = DatabaseSettings()
+    # pydantic-settings carga los campos desde el entorno; pyright no lo modela.
+    settings = DatabaseSettings()  # pyright: ignore[reportCallIssue]
     with connect(settings.database_url.get_secret_value()) as conn:
         result = run_migrate(conn, db_dir)
     if result.initialized:

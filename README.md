@@ -11,5 +11,5 @@ cp .env.example .env        # completar credenciales
 docker compose up -d        # Postgres + PostGIS en localhost:5433
 uv sync
 uv run pytest
-uv run ruff check . && uv run ruff format --check . && uv run mypy
+uv run ruff check . && uv run ruff format --check . && uv run pyright
 ```

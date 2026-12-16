@@ -14,7 +14,7 @@ ENV = {
 def test_cne_settings_load_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for key, value in ENV.items():
         monkeypatch.setenv(key, value)
-    settings = CneSettings(_env_file=None)
+    settings = CneSettings(_env_file=None)  # pyright: ignore[reportCallIssue]
     assert settings.cne_login_path == "/login"
     assert settings.cne_password.get_secret_value() == "secret"
     assert "secret" not in repr(settings)
@@ -24,4 +24,4 @@ def test_cne_settings_require_credentials(monkeypatch: pytest.MonkeyPatch) -> No
     for key in ENV:
         monkeypatch.delenv(key, raising=False)
     with pytest.raises(ValueError):
-        CneSettings(_env_file=None)
+        CneSettings(_env_file=None)  # pyright: ignore[reportCallIssue]

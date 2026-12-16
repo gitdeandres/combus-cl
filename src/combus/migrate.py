@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import LiteralString, cast
 
 import psycopg
 
@@ -12,7 +13,7 @@ _SEARCH_PATH = "SET LOCAL search_path = combus, extensions, public"
 @dataclass(frozen=True)
 class MigrationResult:
     initialized: bool
-    applied: list[str] = field(default_factory=list)
+    applied: list[str] = field(default_factory=list[str])
 
 
 def migrate(conn: psycopg.Connection, db_dir: Path = DEFAULT_DB_DIR) -> MigrationResult:
@@ -35,7 +36,7 @@ def migrate(conn: psycopg.Connection, db_dir: Path = DEFAULT_DB_DIR) -> Migratio
 
         applied: list[str] = []
         if not initialized:
-            conn.execute(schema_sql)
+            _run_script(conn, schema_sql)
             conn.execute(_SEARCH_PATH)
             for f in files:
                 _record(conn, f.name)
@@ -45,14 +46,20 @@ def migrate(conn: psycopg.Connection, db_dir: Path = DEFAULT_DB_DIR) -> Migratio
             for f in files:
                 if f.name in done:
                     continue
-                conn.execute(f.read_text(encoding="utf-8"))
+                _run_script(conn, f.read_text(encoding="utf-8"))
                 _record(conn, f.name)
                 applied.append(f.name)
 
-        conn.execute(seed_sql)
+        _run_script(conn, seed_sql)
 
     return MigrationResult(initialized=not initialized, applied=applied)
 
 
 def _record(conn: psycopg.Connection, name: str) -> None:
     conn.execute("INSERT INTO combus.schema_migration (name) VALUES (%s)", (name,))
+
+
+def _run_script(conn: psycopg.Connection, script: str) -> None:
+    # psycopg exige LiteralString para prevenir inyección SQL. Estos scripts provienen de
+    # archivos versionados del repositorio (db/), no de entrada externa.
+    conn.execute(cast(LiteralString, script))
