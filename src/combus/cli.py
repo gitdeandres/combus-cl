@@ -4,8 +4,10 @@ from typing import Annotated
 import typer
 
 from combus import __version__
-from combus.config import DatabaseSettings
+from combus.cne.client import CneClient
+from combus.config import CneSettings, DatabaseSettings
 from combus.db import connect
+from combus.ingest import run_ingest
 from combus.migrate import DEFAULT_DB_DIR
 from combus.migrate import migrate as run_migrate
 
@@ -40,3 +42,31 @@ def migrate(
         typer.echo(f"Migraciones aplicadas: {', '.join(result.applied)}")
     else:
         typer.echo("La base ya está al día.")
+
+
+@app.command()
+def ingest(
+    reprocess: Annotated[
+        bool, typer.Option(help="Procesa aunque el payload sea idéntico al de la última corrida.")
+    ] = False,
+) -> None:
+    """Descarga las estaciones del CNE y las carga en la base de datos."""
+    database = DatabaseSettings()  # pyright: ignore[reportCallIssue]
+    cne = CneSettings()  # pyright: ignore[reportCallIssue]
+    try:
+        with connect(database.database_url.get_secret_value()) as conn, CneClient(cne) as client:
+            result = run_ingest(conn, client.fetch_stations, reprocess=reprocess)
+    except Exception as exc:
+        typer.echo(f"Ingesta fallida: {type(exc).__name__}: {exc}", err=True)
+        raise typer.Exit(1) from exc
+
+    if result.counters is None:
+        typer.echo(f"Corrida {result.run_id}: sin cambios en el payload; no se procesó.")
+        return
+    c = result.counters
+    typer.echo(
+        f"Corrida {result.run_id}: {c.stations_seen} estaciones, {c.prices_upserted} precios"
+        f" nuevos o modificados, {c.stations_deactivated} desactivadas,"
+        f" {c.stations_invalid} estaciones inválidas ({result.errors} errores,"
+        f" {result.warnings} advertencias)."
+    )

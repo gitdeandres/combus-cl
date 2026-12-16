@@ -30,3 +30,14 @@ def db_url() -> Iterator[str]:
 def conn(db_url: str) -> Iterator[psycopg.Connection]:
     with psycopg.connect(db_url) as connection:
         yield connection
+
+
+@pytest.fixture
+def pipeline_conn(db_url: str) -> Iterator[psycopg.Connection]:
+    """Conexión en autocommit sobre una base ya migrada, como la usa el pipeline."""
+    from combus.db import connect
+    from combus.migrate import migrate
+
+    with connect(db_url) as connection:
+        migrate(connection)
+        yield connection
