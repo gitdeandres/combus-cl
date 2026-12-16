@@ -1,7 +1,3 @@
-CREATE SCHEMA IF NOT EXISTS extensions;
-CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA extensions;
-
-CREATE SCHEMA IF NOT EXISTS combus;
 SET search_path = combus, extensions, public;
 
 CREATE TYPE service_mode AS ENUM ('assisted', 'self_service');

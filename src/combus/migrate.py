@@ -20,11 +20,13 @@ def migrate(conn: psycopg.Connection, db_dir: Path = DEFAULT_DB_DIR) -> Migratio
     """Deja la base al día, en una sola transacción.
 
     - Base vacía: aplica ``schema.sql`` (estado final) y marca como aplicadas todas las
-      migraciones existentes, porque ya están reflejadas en él.
+      migraciones existentes, porque ya están reflejadas en él. Si faltan el schema ``combus``
+      o PostGIS, antes aplica ``prerequisites.sql``.
     - Base inicializada: aplica en orden las migraciones numeradas pendientes.
     - En ambos casos aplica ``seed.sql``, que es idempotente.
     """
     files = sorted((db_dir / "migrations").glob("*.sql"))
+    prerequisites_sql = (db_dir / "prerequisites.sql").read_text(encoding="utf-8")
     schema_sql = (db_dir / "schema.sql").read_text(encoding="utf-8")
     seed_sql = (db_dir / "seed.sql").read_text(encoding="utf-8")
 
@@ -36,6 +38,10 @@ def migrate(conn: psycopg.Connection, db_dir: Path = DEFAULT_DB_DIR) -> Migratio
 
         applied: list[str] = []
         if not initialized:
+            if not _prerequisites_ready(conn):
+                # Requiere privilegios (CREATE SCHEMA / CREATE EXTENSION). En producción lo
+                # deja listo `db/bootstrap.sql`; en local corre como administrador.
+                _run_script(conn, prerequisites_sql)
             _run_script(conn, schema_sql)
             conn.execute(_SEARCH_PATH)
             for f in files:
@@ -53,6 +59,15 @@ def migrate(conn: psycopg.Connection, db_dir: Path = DEFAULT_DB_DIR) -> Migratio
         _run_script(conn, seed_sql)
 
     return MigrationResult(initialized=not initialized, applied=applied)
+
+
+def _prerequisites_ready(conn: psycopg.Connection) -> bool:
+    row = conn.execute(
+        "SELECT to_regnamespace('combus') IS NOT NULL"
+        " AND EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'postgis')"
+    ).fetchone()
+    assert row is not None
+    return row[0]
 
 
 def _record(conn: psycopg.Connection, name: str) -> None:

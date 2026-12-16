@@ -174,7 +174,7 @@ La API REST tendría sentido para un cliente web o móvil que lea datos con una 
 - La conexión directa (`db.<ref>.supabase.co`) usa IPv6, y los runners de GitHub Actions no tienen IPv6. Se usa el **pooler en modo sesión** (puerto 5432), que es compatible con IPv4 y con `COPY` y tablas temporales. Verificar esto contra la documentación vigente de Supabase al configurar el entorno.
 - Si en el futuro se usara el pooler en modo transacción (puerto 6543), hay que desactivar las prepared statements en psycopg (`prepare_threshold=None`).
 - El schema `combus` **no se expone** en la Data API de Supabase, y además todas las tablas tienen RLS habilitado sin políticas. Así, aunque se expusiera por error, `anon` y `authenticated` no leerían nada.
-- El rol de la aplicación (`combus_ingest`) es el propietario del schema; el propietario no está sujeto a RLS. No se usa `service_role` ni el usuario `postgres`.
+- El rol de la aplicación (`combus_ingest`) es **propietario de las tablas** (las crea `combus migrate` con ese rol); el propietario no está sujeto a RLS, así que no hacen falta políticas. Es un rol sin privilegios (sin superusuario, `CREATEROLE`, `CREATEDB` ni `BYPASSRLS`). No se usa `service_role` ni el usuario `postgres`. Lo prepara `db/bootstrap.sql`, una sola vez y con un administrador (§13); un test de integración (`test_roles.py`) comprueba que `migrate`, `ingest` y `health` funcionan con un rol así.
 - PostGIS se instala en el schema `extensions` (convención de Supabase); el `search_path` de la sesión incluye `combus, extensions`.
 
 ## 6. Contrato y reglas de normalización
@@ -242,7 +242,8 @@ Evitan que una respuesta parcial o corrupta del CNE desactive o reemplace datos 
 
 - **Red**: timeout de 30 s de conexión y 120 s de lectura; hasta 4 reintentos con backoff exponencial y jitter para `5xx`, `429` y errores de conexión. `401` → relogin una sola vez.
 - **Logging**: `structlog` en JSON, con `run_id` en cada línea.
-- **Alertas**: el job de GitHub Actions falla con exit code ≠ 0 → GitHub notifica por correo. Además, `combus health` verifica que la última corrida exitosa tenga menos de 3 h; se ejecuta como paso final del job y como comprobación independiente.
+- **Alertas**: el job de GitHub Actions falla con exit code ≠ 0 → GitHub notifica por correo. Además, `combus health` verifica que la última corrida exitosa (`succeeded` o `skipped_unchanged`, que también prueba que se descargó y comparó el payload) tenga menos de 3 h, medido con el reloj de la base. Se ejecuta como último paso de `ingest.yml` y como comprobación independiente (`health.yml`, cada 3 h), que detecta ejecuciones programadas que GitHub haya omitido.
+- **Límite de las alertas**: si GitHub desactiva *todos* los workflows programados (p. ej. por 60 días sin actividad), nada avisa. Un heartbeat externo (un servicio que espere un ping de cada corrida) cerraría ese hueco; no está en v1.
 - **Métricas**: las columnas de `ingestion_run` bastan en v1 (consultables con SQL).
 
 ## 10. Seguridad y privacidad
@@ -257,10 +258,20 @@ Evitan que una respuesta parcial o corrupta del CNE desactive o reemplace datos 
 No hay documentación oficial de límites ni de términos de uso. Mientras no se aclaren, se adoptan estos resguardos:
 
 - **Tráfico mínimo**: una corrida por hora, que son dos peticiones (login y descarga), sin paralelismo y con backoff ante errores (§9). Si la medición de §13 muestra que los datos cambian con menos frecuencia, se reduce.
-- **Identificación**: `User-Agent` descriptivo (`combusCL/<versión>`), sin datos personales. *(Pendiente: Fase 5.)*
-- **`429`**: respetar `Retry-After` cuando el CNE lo envíe; hoy solo se aplica el backoff propio. *(Pendiente: Fase 5.)*
+- **Identificación**: `User-Agent` descriptivo (`combusCL/<versión>`), sin datos personales.
+- **`429` y `5xx`**: se respeta `Retry-After` (segundos o fecha HTTP) con un tope de 60 s; sin esa cabecera se usa el backoff propio.
 - **Sin redistribución**: los datos son de uso interno. No se publica una API ni un conjunto de datos derivado hasta aclarar los términos de uso con el CNE.
 - **Credenciales propias**: cuenta propia del proyecto, solo en secrets, sin compartirlas. Un `401/403` en el login no se reintenta: se corta y se alerta, en lugar de insistir.
+- **Interruptor**: las ejecuciones programadas solo corren con la variable de repositorio `INGEST_ENABLED=true`; ponerla en `false` detiene el tráfico al CNE de inmediato, sin tocar código.
+
+### Repositorio público
+
+El repositorio es público, lo que condiciona la operación:
+
+- **Los logs de Actions son visibles para cualquiera.** El CLI no imprime valores de entrada ni credenciales, y los errores de conexión a la base se reducen a su tipo y `sqlstate` (psycopg incluiría el host y el usuario del servidor).
+- **Los artifacts de Actions también son descargables**, por eso los respaldos **no** se guardan allí: sería redistribuir los datos (contradice el resguardo anterior). Van a un bucket privado (§13).
+- Los secrets no están disponibles para PRs de forks; `workflow_dispatch` solo lo ejecutan colaboradores.
+- Las muestras reales de la API (`docs/api-cne/`) no se versionan: incluyen el conjunto completo de datos y un token. El fixture versionado (`tests/fixtures/`) es una muestra mínima con `razon_social` redactada.
 
 ## 11. Estructura del repositorio
 
@@ -273,11 +284,14 @@ combus-cl/
 ├── docker-compose.yml          # Postgres + PostGIS local
 ├── db/
 │   ├── schema.sql              # única definición de la estructura
+│   ├── prerequisites.sql       # schema combus y PostGIS (requieren privilegios)
+│   ├── bootstrap.sql           # prerrequisitos + rol combus_ingest (administrador, repetible)
 │   ├── seed.sql                # catálogo fuel_type
 │   └── migrations/             # cambios posteriores al primer despliegue
 ├── src/combus/
 │   ├── cli.py                  # Typer: ingest, health, migrate
 │   ├── migrate.py              # aplica schema.sql, seed.sql y db/migrations/
+│   ├── health.py               # chequeo de salud (§9)
 │   ├── ingest.py               # orquesta una corrida
 │   ├── guards.py               # guardas de sanidad (§8)
 │   ├── config.py               # pydantic-settings
@@ -296,9 +310,11 @@ combus-cl/
 │   ├── test_ingest.py          # corridas y CLI
 │   └── test_guards.py          # límites de las guardas
 ├── .github/workflows/
-│   ├── ci.yml                  # ruff + pyright + pytest
-│   └── ingest.yml              # cron cada hora
-└── docs/
+│   ├── ci.yml                  # ruff + pyright + pytest + verificación de bootstrap.sql
+│   ├── ingest.yml              # cron cada hora + combus health
+│   ├── health.yml              # chequeo independiente cada 3 h
+│   └── backup.yml              # pg_dump semanal a bucket privado, con restauración de prueba
+└── docs/                       # design/technical-design.md y operations.md
 ```
 
 **Preparado para crecer:** cuando exista una API o un frontend, se agrega `src/combus/api/` con FastAPI leyendo las mismas tablas, o se expone una vista dedicada por la Data API de Supabase con RLS de solo lectura. No se requiere cambiar el pipeline.
@@ -312,20 +328,23 @@ combus-cl/
 | Integración | Idempotencia, historial, desactivación y guardas; aplica `db/schema.sql` y `db/seed.sql` | `pytest` + Postgres con PostGIS real (service container en Actions; **sin** mocks de base) |
 | Cliente HTTP | Reintentos, relogin con 401, timeouts | `respx` |
 
-CI en cada PR: `ruff check`, `ruff format --check`, `pyright` (modo estricto), `pytest`. El workflow `ingest.yml` usa `concurrency` para impedir corridas solapadas y `timeout-minutes: 10`.
+CI en cada PR: `ruff check`, `ruff format --check`, `pyright` (modo estricto), `pytest` y la ejecución repetida de `db/bootstrap.sql`. `ingest.yml` usa `concurrency` (sin cancelar la corrida en curso) y `timeout-minutes: 10`; los workflows se validan con `actionlint`.
 
 ## 13. Programación y despliegue
 
 - **Frecuencia inicial: cada hora** (`cron: '7 * * * *'`, minuto no redondo para evitar la congestión de GitHub). Es configurable; si el CNE actualiza con menos frecuencia, el corto circuito por hash hace que las corridas redundantes sean casi gratis.
 - Las ejecuciones programadas de GitHub pueden retrasarse minutos y se desactivan tras 60 días sin actividad en el repositorio. Se acepta para v1; si la puntualidad pasa a ser crítica, migrar el job a un contenedor con cron.
 - **Estructura de la base**: `combus migrate` deja la base al día en una sola transacción, con un lock consultivo contra ejecuciones simultáneas.
-  - *Base vacía*: aplica `db/schema.sql` (siempre el estado final) y marca como aplicadas todas las migraciones existentes, porque ya están reflejadas en él.
+  - *Base vacía*: aplica `db/schema.sql` (siempre el estado final) y marca como aplicadas todas las migraciones existentes, porque ya están reflejadas en él. `schema.sql` contiene solo estructura: el schema `combus` y PostGIS (`db/prerequisites.sql`) requieren privilegios, así que o los deja listos `db/bootstrap.sql` (producción) o `migrate` los crea si faltan y corre como administrador (local, CI).
   - *Base inicializada*: aplica en orden las migraciones numeradas pendientes de `db/migrations/`, registradas en `schema_migration`. Si una falla, se revierte todo.
   - En ambos casos aplica `db/seed.sql`, que es idempotente.
   - Cada cambio de estructura es un archivo numerado nuevo **y** la actualización de `db/schema.sql` al estado final.
-  - Requiere una conexión con privilegios para `CREATE SCHEMA` y `CREATE EXTENSION`. Los privilegios del rol de la aplicación sobre el schema se definen en la Fase 5.
+  - **Roles**: un administrador ejecuta `db/bootstrap.sql` una sola vez (repetible; sirve también para rotar la contraseña). Crea los prerrequisitos y el rol `combus_ingest`, con `USAGE` sobre `extensions` y `USAGE, CREATE` sobre `combus`. Desde entonces `combus migrate` e `ingest` corren con ese rol.
+  - Un `CREATE SCHEMA IF NOT EXISTS` exige permiso `CREATE` sobre la base aunque el schema ya exista, por eso esas sentencias no viven en `schema.sql`.
 - **Plan de Supabase: gratuito.** Condiciones a verificar al crear el proyecto, porque pueden cambiar: pausa por inactividad (la corrida horaria genera actividad), cuota de almacenamiento (el historial crece ~106 mil filas al año, muy por debajo de la cuota esperada) y límites de conexiones (por eso se usa el pooler en modo sesión, §5.5).
-- **Respaldos**: se asume que el plan gratuito **no incluye respaldos automáticos** (a verificar). Como el historial no es regenerable, el `pg_dump` semanal a almacenamiento externo es **obligatorio**, no opcional, y forma parte de la Fase 5.
+- **Respaldos**: se asume que el plan gratuito **no incluye respaldos automáticos** (a verificar). Como el historial no es regenerable, el respaldo externo es **obligatorio**: `backup.yml` hace un `pg_dump` semanal del schema `combus` (formato custom), lo **restaura en una base de prueba** con la misma receta de emergencia y solo entonces lo sube a un **bucket S3-compatible privado** (recomendado: Cloudflare R2). La retención la define una regla de ciclo de vida del bucket. El cliente `pg_dump` debe ser de versión igual o superior al servidor (`PG_CLIENT_VERSION`).
+- **Interruptores**: `INGEST_ENABLED` (ingesta y health) y `BACKUP_ENABLED`. Con ellos apagados, los workflows programados no hacen nada, de modo que mergear los workflows antes de configurar secretos no genera fallos.
+- **Procedimientos** (puesta en marcha, secretos, restauración, rotación de credenciales): `docs/operations.md`.
 - **Medición de la frecuencia de actualización del CNE**: no hay documentación oficial. Los precios cambian por estación y de forma dispersa (en la muestra, la mediana de antigüedad es de 12 días y solo ~53 % de las estaciones tuvo una actualización en los últimos 7 días), así que el hash del payload completo rara vez se repite. Durante la primera semana de corridas horarias se mide con SQL sobre `ingestion_run`:
 
   ```sql
@@ -347,7 +366,7 @@ CI en cada PR: `ruff check`, `ruff format --check`, `pyright` (modo estricto), `
 | **2. Cliente + modelos** | Login, descarga, validación de una muestra | La muestra pasa la validación; tests de reintentos |
 | **3. Normalización + carga** | `combus ingest` contra Postgres local | 2.ª corrida del mismo payload = 0 cambios; 1.817 estaciones y 8.833 precios cargados |
 | **4. Historial + guardas** | §5.4 y §8 | Tests de caída de volumen y de cambio de precio |
-| **5. Producción** | `ingest.yml` en cron contra Supabase, `combus health`, `User-Agent` y `Retry-After`, `pg_dump` semanal externo, permisos del rol `combus_ingest` | 24 corridas seguidas exitosas y un respaldo restaurable verificado |
+| **5. Producción** | `User-Agent` y `Retry-After`; `combus health`; `ingest.yml`, `health.yml` y `backup.yml`; `db/bootstrap.sql` y rol `combus_ingest`; `docs/operations.md`. *Puesta en marcha (requiere credenciales): proyecto Supabase, secretos y bucket* | 24 corridas seguidas exitosas contra Supabase y un respaldo restaurado y verificado |
 
 ## 15. Riesgos
 
@@ -357,7 +376,8 @@ CI en cada PR: `ruff check`, `ruff format --check`, `pyright` (modo estricto), `
 | Respuesta parcial del CNE | Desactivación masiva errónea | Guarda del 20 % (§8) |
 | Credenciales de la API revocadas o con límites no documentados | Corte del servicio | Resguardos de uso responsable (§10); backoff; sin reintentos ante `401/403`; alerta por fallo |
 | Precios obsoletos (hasta 2021) mostrados como vigentes | Datos engañosos aguas abajo | Vista `v_station_price` con `is_stale` |
-| Pérdida de historial | Irrecuperable | `pg_dump` semanal externo obligatorio (el plan gratuito no incluiría respaldos automáticos) |
+| Pérdida de historial | Irrecuperable | Respaldo semanal obligatorio a un bucket privado, con restauración de prueba en cada ejecución (§13) |
+| Repositorio público: logs y artifacts visibles | Exposición de datos de conexión o redistribución de datos | Errores de conexión sanitizados; respaldos fuera de Actions; muestras reales no versionadas (§10) |
 | El plan gratuito de Supabase pausa proyectos inactivos y tiene cuotas | Corte de la base | La ingesta horaria genera actividad; verificar condiciones vigentes al crear el proyecto y vigilar el tamaño |
 | Cron de Actions impuntual | Datos con retraso de minutos | Aceptado en v1 |
 
@@ -370,5 +390,7 @@ CI en cada PR: `ruff check`, `ruff format --check`, `pyright` (modo estricto), `
 | **Plan de Supabase** | **Gratuito.** Implicaciones en §13 y §15 (pausa por inactividad, cuotas y respaldo externo obligatorio) |
 | **Umbral de obsolescencia (`is_stale`)** | **30 días.** Con la muestra real marca ~2 % de los precios (174 de 8.833), justo después del ritmo habitual de actualización (percentil 90 = 26 días). 7 o 15 días marcarían entre 17 % y 79 % de precios normales; 90 días dejaría pasar casos dudosos |
 | **Precios atípicos** | La muestra trae 11 precios fuera de lo esperable (`1`, `62`, `11495`, `99999,999`). Se cargan tal cual: no se valida un rango por combustible. Si más adelante molestan aguas abajo, se pueden filtrar en consulta o rehacer esta decisión |
+| **Permisos del rol `combus_ingest`** | Es propietario de las tablas, sin privilegios elevados. Lo prepara `db/bootstrap.sql` (§13) y lo verifica `test_roles.py` |
+| **Destino de los respaldos** | Bucket S3-compatible **privado**, no artifacts de Actions (el repositorio es público). Recomendado: Cloudflare R2 |
 
-**Pendiente para la Fase 5:** cómo se otorgan al rol `combus_ingest` sus permisos sobre el schema `combus` en Supabase (`combus migrate` corre con un rol privilegiado; ver §13).
+**Pendiente (puesta en marcha):** crear el proyecto Supabase, configurar los secretos y variables de GitHub y el bucket, según `docs/operations.md`.

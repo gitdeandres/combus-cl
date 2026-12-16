@@ -1,0 +1,54 @@
+name: Ingest
+
+on:
+  schedule:
+    - cron: "7 * * * *" # cada hora, en el minuto 7 (evita la congestión de las horas en punto)
+  workflow_dispatch:
+    inputs:
+      reprocess:
+        description: "Procesar aunque el payload no haya cambiado"
+        type: boolean
+        default: false
+      force:
+        description: "Omitir las guardas de sanidad (cierre masivo legítimo)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Nunca dos corridas a la vez; una corrida en curso no se cancela.
+concurrency:
+  group: ingest
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    # Interruptor: las ejecuciones programadas solo corren con la variable INGEST_ENABLED=true.
+    if: github.event_name != 'schedule' || vars.INGEST_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CNE_BASE_URL: ${{ vars.CNE_BASE_URL }}
+      CNE_LOGIN_PATH: ${{ vars.CNE_LOGIN_PATH }}
+      CNE_STATIONS_PATH: ${{ vars.CNE_STATIONS_PATH }}
+      CNE_EMAIL: ${{ secrets.CNE_EMAIL }}
+      CNE_PASSWORD: ${{ secrets.CNE_PASSWORD }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked --no-dev
+      - name: Ingest
+        env:
+          REPROCESS: ${{ inputs.reprocess }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          args=()
+          if [ "$REPROCESS" = "true" ]; then args+=(--reprocess); fi
+          if [ "$FORCE" = "true" ]; then args+=(--force); fi
+          uv run combus ingest "${args[@]}"
+      - name: Health
+        run: uv run combus health

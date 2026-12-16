@@ -1,12 +1,20 @@
 import hashlib
 import json
+from datetime import UTC, datetime
 
 import httpx
 import pytest
 import respx
 from tenacity import wait_none
 
-from combus.cne.client import CneAuthError, CneClient, CneHttpError
+from combus.cne.client import (
+    MAX_RETRY_AFTER,
+    USER_AGENT,
+    CneAuthError,
+    CneClient,
+    CneHttpError,
+    parse_retry_after,
+)
 from combus.cne.models import CnePayloadError
 from combus.config import CneSettings
 
@@ -181,3 +189,82 @@ def test_network_error_message_reports_configured_attempts(
         client.fetch_stations()
 
     assert login.call_count == 2
+
+
+# ── User-Agent y Retry-After ─────────────────────────────────────────────────
+
+
+def test_requests_identify_the_client(client: CneClient, respx_mock: respx.MockRouter) -> None:
+    login = respx_mock.post(f"{BASE}/login").mock(return_value=_login_ok())
+    stations = respx_mock.get(f"{BASE}/stations").mock(
+        return_value=httpx.Response(200, json=STATIONS)
+    )
+
+    client.fetch_stations()
+
+    assert login.calls.last.request.headers["user-agent"] == USER_AGENT
+    assert stations.calls.last.request.headers["user-agent"] == USER_AGENT
+    assert USER_AGENT.startswith("combusCL/")
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [("7", 7.0), (" 30 ", 30.0), ("0", 0.0), (None, None), ("", None), ("pronto", None)],
+)
+def test_parse_retry_after_seconds(header: str | None, expected: float | None) -> None:
+    assert parse_retry_after(header) == expected
+
+
+def test_parse_retry_after_http_date() -> None:
+    now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
+
+    assert parse_retry_after("Tue, 15 Dec 2026 12:00:45 GMT", now) == 45.0
+    assert parse_retry_after("Tue, 15 Dec 2026 11:00:00 GMT", now) == 0.0  # ya pasó
+
+
+def _client_with_sleeps(settings: CneSettings) -> tuple[CneClient, list[float]]:
+    sleeps: list[float] = []
+    return CneClient(settings, wait=wait_none(), sleep=sleeps.append), sleeps
+
+
+def test_retry_after_is_honored_on_429(settings: CneSettings, respx_mock: respx.MockRouter) -> None:
+    client, sleeps = _client_with_sleeps(settings)
+    respx_mock.post(f"{BASE}/login").mock(return_value=_login_ok())
+    respx_mock.get(f"{BASE}/stations").mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "12"}),
+            httpx.Response(200, json=STATIONS),
+        ]
+    )
+
+    assert client.fetch_stations().data == STATIONS
+    assert sleeps == [12.0]
+
+
+def test_retry_after_is_capped(settings: CneSettings, respx_mock: respx.MockRouter) -> None:
+    client, sleeps = _client_with_sleeps(settings)
+    respx_mock.post(f"{BASE}/login").mock(return_value=_login_ok())
+    respx_mock.get(f"{BASE}/stations").mock(
+        side_effect=[
+            httpx.Response(503, headers={"Retry-After": "86400"}),
+            httpx.Response(200, json=STATIONS),
+        ]
+    )
+
+    client.fetch_stations()
+
+    assert sleeps == [MAX_RETRY_AFTER]
+
+
+def test_without_retry_after_the_own_backoff_is_used(
+    settings: CneSettings, respx_mock: respx.MockRouter
+) -> None:
+    client, sleeps = _client_with_sleeps(settings)
+    respx_mock.post(f"{BASE}/login").mock(return_value=_login_ok())
+    respx_mock.get(f"{BASE}/stations").mock(
+        side_effect=[httpx.Response(503), httpx.Response(200, json=STATIONS)]
+    )
+
+    client.fetch_stations()
+
+    assert sleeps == [0]  # wait_none()
