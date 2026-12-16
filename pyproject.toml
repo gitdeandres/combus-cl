@@ -15,7 +15,7 @@ combus = "combus.cli:app"
 
 [dependency-groups]
 dev = [
-    "mypy>=1.13",
+    "pyright>=1.1.414",
     "pytest>=8.3",
     "ruff>=0.8",
 ]
@@ -35,10 +35,12 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 
-[tool.mypy]
-strict = true
-files = ["src", "tests"]
-plugins = ["pydantic.mypy"]
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "3.13"
+typeCheckingMode = "strict"
+venvPath = "."
+venv = ".venv"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -270,7 +270,7 @@ combus-cl/
 │   ├── test_load_idempotent.py # contra Postgres real
 │   └── test_guards.py
 ├── .github/workflows/
-│   ├── ci.yml                  # ruff + mypy + pytest
+│   ├── ci.yml                  # ruff + pyright + pytest
 │   └── ingest.yml              # cron cada hora
 └── docs/
 ```
@@ -286,7 +286,7 @@ combus-cl/
 | Integración | Idempotencia, historial, desactivación y guardas; aplica `db/schema.sql` y `db/seed.sql` | `pytest` + Postgres con PostGIS real (service container en Actions; **sin** mocks de base) |
 | Cliente HTTP | Reintentos, relogin con 401, timeouts | `respx` |
 
-CI en cada PR: `ruff check`, `ruff format --check`, `mypy`, `pytest`. El workflow `ingest.yml` usa `concurrency` para impedir corridas solapadas y `timeout-minutes: 10`.
+CI en cada PR: `ruff check`, `ruff format --check`, `pyright` (modo estricto), `pytest`. El workflow `ingest.yml` usa `concurrency` para impedir corridas solapadas y `timeout-minutes: 10`.
 
 ## 13. Programación y despliegue
 

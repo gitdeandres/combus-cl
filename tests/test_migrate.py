@@ -1,5 +1,6 @@
 import shutil
 from pathlib import Path
+from typing import LiteralString
 
 import psycopg
 import pytest
@@ -25,7 +26,7 @@ EXPECTED_TABLES = {
 }
 
 
-def _scalar(conn: psycopg.Connection, query: str) -> object:
+def _scalar(conn: psycopg.Connection, query: LiteralString) -> object:
     row = conn.execute(query).fetchone()
     assert row is not None
     return row[0]
