@@ -1,12 +1,15 @@
+from datetime import timedelta
 from pathlib import Path
 from typing import Annotated
 
+import psycopg
 import typer
 
 from combus import __version__
 from combus.cne.client import CneClient
 from combus.config import CneSettings, DatabaseSettings
 from combus.db import connect
+from combus.health import DEFAULT_MAX_AGE, check_health
 from combus.ingest import run_ingest
 from combus.migrate import DEFAULT_DB_DIR
 from combus.migrate import migrate as run_migrate
@@ -60,7 +63,7 @@ def ingest(
         with connect(database.database_url.get_secret_value()) as conn, CneClient(cne) as client:
             result = run_ingest(conn, client.fetch_stations, reprocess=reprocess, force=force)
     except Exception as exc:
-        typer.echo(f"Ingesta fallida: {type(exc).__name__}: {exc}", err=True)
+        typer.echo(f"Ingesta fallida: {_describe(exc)}", err=True)
         raise typer.Exit(1) from exc
 
     if result.counters is None:
@@ -74,3 +77,37 @@ def ingest(
         f" {c.stations_invalid} estaciones inválidas ({result.errors} errores,"
         f" {result.warnings} advertencias)."
     )
+
+
+@app.command()
+def health(
+    max_age_hours: Annotated[
+        float, typer.Option(help="Antigüedad máxima de la última corrida exitosa, en horas.")
+    ] = DEFAULT_MAX_AGE.total_seconds() / 3600,
+) -> None:
+    """Falla (código 1) si la última corrida exitosa es más antigua que el máximo permitido."""
+    database = DatabaseSettings()  # pyright: ignore[reportCallIssue]
+    try:
+        with connect(database.database_url.get_secret_value()) as conn:
+            result = check_health(conn, timedelta(hours=max_age_hours))
+    except Exception as exc:
+        typer.echo(f"No se pudo verificar la salud: {_describe(exc)}", err=True)
+        raise typer.Exit(1) from exc
+
+    typer.echo(("OK: " if result.ok else "FALLA: ") + result.message, err=not result.ok)
+    if not result.ok:
+        raise typer.Exit(1)
+
+
+def _describe(exc: Exception) -> str:
+    """Descripción apta para logs públicos.
+
+    Un error de conexión de psycopg incluye el host y el usuario del servidor; en un
+    repositorio público los logs de Actions los dejarían visibles, así que se omiten.
+    """
+    if isinstance(exc, psycopg.OperationalError):
+        return (
+            f"OperationalError (sqlstate {exc.sqlstate or 'desconocido'}): "
+            "no se pudo operar con la base de datos; detalle omitido de los logs"
+        )
+    return f"{type(exc).__name__}: {exc}"

@@ -1,18 +1,30 @@
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
 from pydantic import SecretStr, ValidationError
-from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential_jitter
+from tenacity import (
+    RetryCallState,
+    Retrying,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_exponential_jitter,
+)
 from tenacity.wait import wait_base
 
+from combus import __version__
 from combus.cne.models import CnePayloadError, LoginResponse
 from combus.config import CneSettings
 
 TIMEOUT = httpx.Timeout(connect=30.0, read=120.0, write=30.0, pool=30.0)
 MAX_ATTEMPTS = 5  # 1 intento + hasta 4 reintentos
+MAX_RETRY_AFTER = 60.0  # tope de espera ante un `Retry-After` (s)
+USER_AGENT = f"combusCL/{__version__}"
 
 
 class CneError(Exception):
@@ -29,6 +41,40 @@ class CneHttpError(CneError):
 
 class _TransientHttpError(CneHttpError):
     """5xx o 429: se reintenta."""
+
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def parse_retry_after(value: str | None, now: datetime | None = None) -> float | None:
+    """Segundos de espera pedidos por la cabecera `Retry-After` (entero o fecha HTTP)."""
+    if not value:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        return float(value)
+    try:
+        moment = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return max(0.0, (moment - (now or datetime.now(UTC))).total_seconds())
+
+
+class _WaitRetryAfter(wait_base):
+    """Respeta `Retry-After` (con tope); en cualquier otro caso usa el backoff propio."""
+
+    def __init__(self, fallback: wait_base) -> None:
+        self._fallback = fallback
+
+    def __call__(self, retry_state: RetryCallState) -> float:
+        outcome = retry_state.outcome
+        exc = outcome.exception() if outcome is not None else None
+        if isinstance(exc, _TransientHttpError) and exc.retry_after is not None:
+            return min(exc.retry_after, MAX_RETRY_AFTER)
+        return self._fallback(retry_state)
 
 
 @dataclass(frozen=True)
@@ -49,6 +95,7 @@ class CneClient:
         http: httpx.Client | None = None,
         wait: wait_base | None = None,
         max_attempts: int = MAX_ATTEMPTS,
+        sleep: Callable[[float], None] | None = None,
     ) -> None:
         self._login_path = settings.cne_login_path
         self._stations_path = settings.cne_stations_path
@@ -56,11 +103,14 @@ class CneClient:
         self._password: SecretStr = settings.cne_password
         self._http = http or httpx.Client(base_url=settings.cne_base_url, timeout=TIMEOUT)
         self._max_attempts = max_attempts
+        fallback = wait if wait is not None else wait_exponential_jitter(initial=1, max=30)
+        retrying_options: dict[str, Any] = {} if sleep is None else {"sleep": sleep}
         self._retrying = Retrying(
             stop=stop_after_attempt(max_attempts),
-            wait=wait if wait is not None else wait_exponential_jitter(initial=1, max=30),
+            wait=_WaitRetryAfter(fallback),
             retry=retry_if_exception(_is_transient),
             reraise=True,
+            **retrying_options,
         )
         self._token: SecretStr | None = None
 
@@ -136,9 +186,14 @@ class CneClient:
         data: dict[str, str] | None,
         headers: dict[str, str] | None,
     ) -> httpx.Response:
-        response = self._http.request(method, path, data=data, headers=headers)
+        response = self._http.request(
+            method, path, data=data, headers={"User-Agent": USER_AGENT, **(headers or {})}
+        )
         if response.status_code == 429 or response.status_code >= 500:
-            raise _TransientHttpError(f"HTTP {response.status_code} del CNE")
+            raise _TransientHttpError(
+                f"HTTP {response.status_code} del CNE",
+                retry_after=parse_retry_after(response.headers.get("Retry-After")),
+            )
         return response
 
 

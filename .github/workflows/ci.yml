@@ -36,6 +36,11 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
+      - name: Bootstrap script is valid and repeatable
+        run: |
+          for _ in 1 2; do
+            psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -q -v app_password=ci-only -f db/bootstrap.sql
+          done
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pyright

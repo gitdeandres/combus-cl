@@ -1,0 +1,26 @@
+name: Health
+
+# Comprobación independiente de la ingesta: avisa si la última corrida exitosa es demasiado
+# antigua, por ejemplo si GitHub omitió ejecuciones programadas.
+on:
+  schedule:
+    - cron: "37 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  health:
+    if: github.event_name != 'schedule' || vars.INGEST_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked --no-dev
+      - run: uv run combus health

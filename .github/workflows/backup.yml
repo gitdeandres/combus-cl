@@ -1,0 +1,88 @@
+name: Backup
+
+# Respaldo semanal del schema `combus` a un bucket S3-compatible PRIVADO, verificado
+# restaurándolo en una base temporal. El historial de precios no se puede regenerar.
+#
+# El repositorio es público: los dumps NO se guardan como artifacts de Actions, porque
+# cualquiera podría descargarlos.
+on:
+  schedule:
+    - cron: "17 5 * * 0" # domingos 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    # Interruptor: requiere BACKUP_ENABLED=true (y el bucket configurado).
+    if: github.event_name != 'schedule' || vars.BACKUP_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      verify:
+        image: postgis/postgis:17-3.5
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      # Mismo cliente que el servidor o más nuevo: sube esta versión si Supabase actualiza Postgres.
+      PG_IMAGE: postgres:${{ vars.PG_CLIENT_VERSION || '17' }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+      BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Dump
+        run: |
+          mkdir -p backup
+          docker run --rm -e DATABASE_URL "$PG_IMAGE" sh -c \
+            'pg_dump --format=custom --schema=combus --no-owner --no-privileges "$DATABASE_URL"' \
+            > backup/combus.dump
+          ls -l backup/combus.dump
+
+      # Ejercita la misma receta de restauración que usaría una emergencia (docs/operations.md):
+      # base nueva sin PostGIS precargado -> bootstrap -> pg_restore como combus_ingest.
+      - name: Verify the dump restores
+        run: |
+          export PGPASSWORD=postgres
+          psql_admin() {
+            docker run --rm --network host -e PGPASSWORD -v "$PWD/db:/db:ro" "$PG_IMAGE"               psql -h localhost -U postgres -v ON_ERROR_STOP=1 -q "$@"
+          }
+          psql_admin -c "CREATE DATABASE verify TEMPLATE template0"
+          psql_admin -d verify -v app_password=verify -f /db/bootstrap.sql
+          docker run --rm --network host -e PGPASSWORD=verify -v "$PWD/backup:/backup" "$PG_IMAGE" sh -ec '
+            pg_restore -l /backup/combus.dump | grep -v " SCHEMA - combus " > /backup/toc.list
+            pg_restore -h localhost -U combus_ingest -d verify --no-owner --exit-on-error \
+              -L /backup/toc.list /backup/combus.dump'
+          docker run --rm --network host -e PGPASSWORD=verify "$PG_IMAGE" \
+            psql -h localhost -U combus_ingest -d verify -At -v ON_ERROR_STOP=1 -c "
+              SELECT 'estaciones=' || (SELECT count(*) FROM combus.station)
+                  || ' precios=' || (SELECT count(*) FROM combus.station_price)
+                  || ' historial=' || (SELECT count(*) FROM combus.station_price_history);
+              DO \$\$ BEGIN
+                IF (SELECT count(*) FROM combus.station) = 0 THEN
+                  RAISE EXCEPTION 'El respaldo restaurado no tiene estaciones';
+                END IF;
+              END \$\$;"
+
+      - name: Upload to the private bucket
+        run: |
+          key="combus/combus-$(date -u +%Y%m%d-%H%M).dump"
+          aws s3 cp backup/combus.dump "s3://${BACKUP_S3_BUCKET}/${key}" \
+            --endpoint-url "$BACKUP_S3_ENDPOINT" --only-show-errors
+          echo "Respaldo subido: ${key}"

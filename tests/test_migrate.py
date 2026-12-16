@@ -34,6 +34,7 @@ def _scalar(conn: psycopg.Connection, query: LiteralString) -> object:
 
 @pytest.fixture
 def db_dir(tmp_path: Path) -> Path:
+    shutil.copy(DEFAULT_DB_DIR / "prerequisites.sql", tmp_path / "prerequisites.sql")
     shutil.copy(DEFAULT_DB_DIR / "schema.sql", tmp_path / "schema.sql")
     shutil.copy(DEFAULT_DB_DIR / "seed.sql", tmp_path / "seed.sql")
     (tmp_path / "migrations").mkdir()
