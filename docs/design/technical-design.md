@@ -119,7 +119,7 @@ ingestion_run 1─< ingestion_error
 | `station_price_history` | Un precio por serie y fecha de la fuente; no se borra ni se acorta | Ver §5.4 |
 | `ingestion_run` / `ingestion_error` | Bitácora operativa de cada corrida y sus incidencias | `severity` distingue `error` (se omitió la estación o el dato) de `warning` (se conservó con una corrección). Base de las guardas y de `combus health` |
 | `schema_migration` | Migraciones numeradas ya aplicadas | Lo usa `combus migrate` (§13) |
-| `v_station_price` (vista) | `station_price` + `is_stale` | Obsoleto si `source_updated_at` tiene más de 30 días; cambiar el umbral implica reemplazar la vista |
+| `v_station_price` (vista) | `station_price` + `is_stale` | `is_stale` = `source_updated_at` con más de **30 días** (ver §16). Es un flag de lectura: nunca borra ni omite datos. Significa «no actualizado», no «incorrecto». Cambiar el umbral implica reemplazar la vista |
 
 ### 5.3 Decisiones de modelado
 
@@ -252,6 +252,16 @@ Evitan que una respuesta parcial o corrupta del CNE desactive o reemplace datos 
 - **Base de datos**: rol de aplicación sin privilegios de superusuario; `sslmode=require`; schema fuera de la Data API y RLS habilitado (§5.5).
 - **Dependencias**: lockfile (`uv.lock`) y Dependabot semanal.
 
+### Uso responsable de la API del CNE
+
+No hay documentación oficial de límites ni de términos de uso. Mientras no se aclaren, se adoptan estos resguardos:
+
+- **Tráfico mínimo**: una corrida por hora, que son dos peticiones (login y descarga), sin paralelismo y con backoff ante errores (§9). Si la medición de §13 muestra que los datos cambian con menos frecuencia, se reduce.
+- **Identificación**: `User-Agent` descriptivo (`combusCL/<versión>`), sin datos personales. *(Pendiente: Fase 5.)*
+- **`429`**: respetar `Retry-After` cuando el CNE lo envíe; hoy solo se aplica el backoff propio. *(Pendiente: Fase 5.)*
+- **Sin redistribución**: los datos son de uso interno. No se publica una API ni un conjunto de datos derivado hasta aclarar los términos de uso con el CNE.
+- **Credenciales propias**: cuenta propia del proyecto, solo en secrets, sin compartirlas. Un `401/403` en el login no se reintenta: se corta y se alerta, en lugar de insistir.
+
 ## 11. Estructura del repositorio
 
 ```
@@ -314,7 +324,19 @@ CI en cada PR: `ruff check`, `ruff format --check`, `pyright` (modo estricto), `
   - En ambos casos aplica `db/seed.sql`, que es idempotente.
   - Cada cambio de estructura es un archivo numerado nuevo **y** la actualización de `db/schema.sql` al estado final.
   - Requiere una conexión con privilegios para `CREATE SCHEMA` y `CREATE EXTENSION`. Los privilegios del rol de la aplicación sobre el schema se definen en la Fase 5.
-- **Respaldos**: los de Supabase según el plan contratado. Como el historial no es regenerable, conviene además un `pg_dump` semanal a almacenamiento externo.
+- **Plan de Supabase: gratuito.** Condiciones a verificar al crear el proyecto, porque pueden cambiar: pausa por inactividad (la corrida horaria genera actividad), cuota de almacenamiento (el historial crece ~106 mil filas al año, muy por debajo de la cuota esperada) y límites de conexiones (por eso se usa el pooler en modo sesión, §5.5).
+- **Respaldos**: se asume que el plan gratuito **no incluye respaldos automáticos** (a verificar). Como el historial no es regenerable, el `pg_dump` semanal a almacenamiento externo es **obligatorio**, no opcional, y forma parte de la Fase 5.
+- **Medición de la frecuencia de actualización del CNE**: no hay documentación oficial. Los precios cambian por estación y de forma dispersa (en la muestra, la mediana de antigüedad es de 12 días y solo ~53 % de las estaciones tuvo una actualización en los últimos 7 días), así que el hash del payload completo rara vez se repite. Durante la primera semana de corridas horarias se mide con SQL sobre `ingestion_run`:
+
+  ```sql
+  -- cambios de precio que llegan en cada hora del día (UTC)
+  SELECT extract(hour FROM started_at) AS hora, sum(prices_changed) AS cambios, count(*) AS corridas
+  FROM combus.ingestion_run
+  WHERE status = 'succeeded'
+  GROUP BY 1 ORDER BY 1;
+  ```
+
+  Con ese resultado se decide si la frecuencia horaria se mantiene o se reduce.
 
 ## 14. Plan por fases
 
@@ -325,7 +347,7 @@ CI en cada PR: `ruff check`, `ruff format --check`, `pyright` (modo estricto), `
 | **2. Cliente + modelos** | Login, descarga, validación de una muestra | La muestra pasa la validación; tests de reintentos |
 | **3. Normalización + carga** | `combus ingest` contra Postgres local | 2.ª corrida del mismo payload = 0 cambios; 1.817 estaciones y 8.833 precios cargados |
 | **4. Historial + guardas** | §5.4 y §8 | Tests de caída de volumen y de cambio de precio |
-| **5. Producción** | `ingest.yml` en cron contra Supabase, `health` | 24 corridas seguidas exitosas |
+| **5. Producción** | `ingest.yml` en cron contra Supabase, `combus health`, `User-Agent` y `Retry-After`, `pg_dump` semanal externo, permisos del rol `combus_ingest` | 24 corridas seguidas exitosas y un respaldo restaurable verificado |
 
 ## 15. Riesgos
 
@@ -333,16 +355,20 @@ CI en cada PR: `ruff check`, `ruff format --check`, `pyright` (modo estricto), `
 |---|---|---|
 | El CNE cambia ruta, versión o campos de la API | Ingesta rota | Rutas por configuración; validación pydantic; la corrida falla ruidosamente sin escribir |
 | Respuesta parcial del CNE | Desactivación masiva errónea | Guarda del 20 % (§8) |
-| Credenciales de la API revocadas o con límites no documentados | Corte del servicio | Backoff; alerta por fallo; consultar términos de uso del CNE |
+| Credenciales de la API revocadas o con límites no documentados | Corte del servicio | Resguardos de uso responsable (§10); backoff; sin reintentos ante `401/403`; alerta por fallo |
 | Precios obsoletos (hasta 2021) mostrados como vigentes | Datos engañosos aguas abajo | Vista `v_station_price` con `is_stale` |
-| Pérdida de historial | Irrecuperable | Respaldos de Supabase + `pg_dump` semanal externo |
-| El plan gratuito de Supabase pausa proyectos inactivos y tiene cuota de almacenamiento | Corte de la base | La ingesta horaria genera actividad; verificar condiciones vigentes del plan y el tamaño (el historial crece ~106 mil filas/año) |
+| Pérdida de historial | Irrecuperable | `pg_dump` semanal externo obligatorio (el plan gratuito no incluiría respaldos automáticos) |
+| El plan gratuito de Supabase pausa proyectos inactivos y tiene cuotas | Corte de la base | La ingesta horaria genera actividad; verificar condiciones vigentes al crear el proyecto y vigilar el tamaño |
 | Cron de Actions impuntual | Datos con retraso de minutos | Aceptado en v1 |
 
-## 16. Preguntas abiertas
+## 16. Decisiones sobre las preguntas abiertas
 
-1. **Frecuencia real de actualización del CNE**: ¿hay un horario de publicación o conviene medirlo en las primeras corridas?
-2. **Términos de uso de la API del CNE**: ¿hay límites de tasa o restricciones de redistribución? Importa antes de abrir una API pública.
-3. **Plan de Supabase**: gratuito o de pago. Condiciona pausas por inactividad, respaldos automáticos y tamaño máximo.
-4. **Umbral de obsolescencia** (`is_stale`): ¿30 días es razonable?
-5. **Precios atípicos**: la muestra trae 11 precios fuera de lo esperable (`1`, `62`, `11495`, `99999,999`). Se cargan tal cual, por decisión explícita: no se valida un rango por combustible. Si más adelante molestan aguas abajo, se pueden filtrar en consulta o rehacer esta decisión.
+| Pregunta | Decisión |
+|---|---|
+| **Frecuencia real de actualización del CNE** | No hay documentación oficial ni forma de saberlo de antemano. Se **mide en las primeras corridas** (consulta en §13) y se ajusta la frecuencia. Mientras tanto, cada hora |
+| **Términos de uso de la API del CNE** | No hay información oficial. Se adoptan los **resguardos de §10** (tráfico mínimo, `User-Agent`, `Retry-After`, sin redistribución) hasta aclararlos |
+| **Plan de Supabase** | **Gratuito.** Implicaciones en §13 y §15 (pausa por inactividad, cuotas y respaldo externo obligatorio) |
+| **Umbral de obsolescencia (`is_stale`)** | **30 días.** Con la muestra real marca ~2 % de los precios (174 de 8.833), justo después del ritmo habitual de actualización (percentil 90 = 26 días). 7 o 15 días marcarían entre 17 % y 79 % de precios normales; 90 días dejaría pasar casos dudosos |
+| **Precios atípicos** | La muestra trae 11 precios fuera de lo esperable (`1`, `62`, `11495`, `99999,999`). Se cargan tal cual: no se valida un rango por combustible. Si más adelante molestan aguas abajo, se pueden filtrar en consulta o rehacer esta decisión |
+
+**Pendiente para la Fase 5:** cómo se otorgan al rol `combus_ingest` sus permisos sobre el schema `combus` en Supabase (`combus migrate` corre con un rol privilegiado; ver §13).
