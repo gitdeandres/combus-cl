@@ -49,13 +49,16 @@ def ingest(
     reprocess: Annotated[
         bool, typer.Option(help="Procesa aunque el payload sea idéntico al de la última corrida.")
     ] = False,
+    force: Annotated[
+        bool, typer.Option(help="Omite las guardas de sanidad (caída de volumen, filas inválidas).")
+    ] = False,
 ) -> None:
     """Descarga las estaciones del CNE y las carga en la base de datos."""
     database = DatabaseSettings()  # pyright: ignore[reportCallIssue]
     cne = CneSettings()  # pyright: ignore[reportCallIssue]
     try:
         with connect(database.database_url.get_secret_value()) as conn, CneClient(cne) as client:
-            result = run_ingest(conn, client.fetch_stations, reprocess=reprocess)
+            result = run_ingest(conn, client.fetch_stations, reprocess=reprocess, force=force)
     except Exception as exc:
         typer.echo(f"Ingesta fallida: {type(exc).__name__}: {exc}", err=True)
         raise typer.Exit(1) from exc
@@ -66,7 +69,8 @@ def ingest(
     c = result.counters
     typer.echo(
         f"Corrida {result.run_id}: {c.stations_seen} estaciones, {c.prices_upserted} precios"
-        f" nuevos o modificados, {c.stations_deactivated} desactivadas,"
+        f" nuevos o modificados ({c.prices_changed} filas nuevas en el historial),"
+        f" {c.stations_deactivated} desactivadas,"
         f" {c.stations_invalid} estaciones inválidas ({result.errors} errores,"
         f" {result.warnings} advertencias)."
     )

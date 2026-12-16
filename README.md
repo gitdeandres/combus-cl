@@ -20,6 +20,7 @@ uv run ruff check . && uv run ruff format --check . && uv run pyright
 uv run combus migrate              # crea o actualiza la estructura de la base
 uv run combus ingest               # descarga del CNE y carga en la base
 uv run combus ingest --reprocess   # procesa aunque el payload no haya cambiado
+uv run combus ingest --force       # omite las guardas de sanidad (cierre masivo legítimo)
 ```
 
 Los tests de integración necesitan `TEST_DATABASE_URL` (ver `.env.example`).

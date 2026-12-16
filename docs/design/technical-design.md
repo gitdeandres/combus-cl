@@ -116,7 +116,7 @@ ingestion_run 1─< ingestion_error
 | `station_service` | Tabla puente estación ↔ servicio | Solo se guardan los servicios en `true` |
 | `station_charger` | Puntos de carga eléctrica (0..n por estación, sin id en el origen) | `conexion` y `tipo_conexion` se guardan como vienen |
 | `station_price` | Precio **vigente** por estación + combustible + modalidad | PK `(station_code, fuel_code, service_mode)` |
-| `station_price_history` | Cada precio observado, append-only | Ver §5.4 |
+| `station_price_history` | Un precio por serie y fecha de la fuente; no se borra ni se acorta | Ver §5.4 |
 | `ingestion_run` / `ingestion_error` | Bitácora operativa de cada corrida y sus incidencias | `severity` distingue `error` (se omitió la estación o el dato) de `warning` (se conservó con una corrección). Base de las guardas y de `combus health` |
 | `schema_migration` | Migraciones numeradas ya aplicadas | Lo usa `combus migrate` (§13) |
 | `v_station_price` (vista) | `station_price` + `is_stale` | Obsoleto si `source_updated_at` tiene más de 30 días; cambiar el umbral implica reemplazar la vista |
@@ -147,8 +147,10 @@ ingestion_run 1─< ingestion_error
 
 ### 5.4 Historial de precios
 
-- Se inserta una fila en `station_price_history` **solo si cambia el precio o `source_updated_at`** frente al vigente. La PK `(station_code, fuel_code, service_mode, source_updated_at)` hace la inserción idempotente (`ON CONFLICT DO NOTHING`).
-- La FK a `station` es `ON DELETE RESTRICT`: el historial no se pierde por borrar una estación.
+- Una fila por `(estación, combustible, modalidad, source_updated_at)`. Se registra **antes** de actualizar `station_price`, comparando contra el precio vigente, en tres casos: la serie es nueva, cambió el precio o la fecha de la fuente, o la serie aún no tiene historial (se siembra; así el historial se autorrepara).
+- Si el origen **corrige el precio sin cambiar la fecha**, la fila de esa fecha se actualiza al valor corregido. Es la única excepción a que el historial solo crezca: la alternativa (conservar el valor viejo) dejaría al historial contradiciendo al precio vigente.
+- Si una serie desaparece y vuelve con el mismo precio y fecha, no se duplica nada.
+- La FK a `station` es `ON DELETE RESTRICT`: el historial no se pierde por borrar una estación. Las estaciones no se borran, se desactivan (D10).
 - **Carga inicial**: la primera corrida siembra el historial con el estado vigente.
 - **Volumen estimado**: 8.833 series; con un cambio mensual por serie, ~106 mil filas al año. No hace falta particionar.
 - El historial **no es regenerable**: la API solo entrega el estado vigente (ver §13, respaldos).
@@ -211,7 +213,7 @@ Todo dentro de **una transacción** (datos, incidencias y cierre de la corrida):
 3. Upsert de `station`. `last_seen_at` se actualiza siempre; `updated_at` solo si cambió algún dato (incluida la reactivación).
 4. Servicios: se borran los que ya no están y se insertan los nuevos (`station_service`).
 5. Puntos de carga: no tienen identificador en el origen, así que se compara el contenido por estación y **solo se reemplazan los de las estaciones cuyo conjunto cambió**; así los `id` no se regeneran en cada corrida.
-6. *(Fase 4)* Historial: insertar en `station_price_history` las filas de `stg_price` cuyo `(precio, source_updated_at)` difiera del vigente, antes de modificar `station_price`.
+6. Historial (§5.4): insertar en `station_price_history` las filas de `stg_price` cuyo `(precio, source_updated_at)` difiera del vigente, antes de modificar `station_price`.
 7. Upsert de `station_price` solo de las filas distintas; se eliminan las series ausentes del payload para las estaciones presentes (incluidos los precios omitidos por inválidos).
 8. Desactivar las estaciones no vistas en esta corrida (`is_active = false`), **excepto** las cuya fila vino inválida en esta corrida: no se sabe si siguen existiendo.
 
@@ -221,13 +223,20 @@ Cargar dos veces el mismo payload no escribe ningún dato (solo cambia `last_see
 
 ## 8. Guardas de sanidad
 
-Evitan que una respuesta parcial o corrupta del CNE desactive o borre datos buenos:
+Evitan que una respuesta parcial o corrupta del CNE desactive o reemplace datos buenos. Se evalúan **antes de escribir cualquier dato** (`guards.py`); si una falla, la corrida queda `failed` con el motivo y no se modifica nada.
 
-- La corrida **aborta** si `stations_seen` cae más de **20 %** respecto a la última corrida exitosa.
-- Aborta si el payload no es una lista JSON, está vacío o falla el parseo.
-- Aborta si más del 2 % de las filas son inválidas.
-- Una corrida abortada **no modifica nada** y queda `failed` con el motivo.
-- Un flag `--force` permite saltarse las guardas manualmente (caso: cierre masivo legítimo).
+| Guarda | Condición de aborto |
+|---|---|
+| Payload vacío | La lista no trae ninguna estación |
+| Filas inválidas | Más del **2 %** de las filas del payload (inválidas por contrato o rechazadas al normalizar) |
+| Caída de volumen | Las estaciones válidas son menos del **80 %** de las de la última corrida `succeeded` (más de 20 % de caída). Sin corrida previa no hay con qué comparar |
+
+- Un payload que no es una lista JSON o no se puede parsear falla siempre, con o sin `--force`.
+- Las corridas `failed` y `skipped_unchanged` no sirven de referencia: se compara con la última `succeeded`. Una corrida forzada sí pasa a ser la nueva referencia.
+- Cuando una guarda aborta, igualmente se registran en `ingestion_error` las incidencias de esa corrida, para poder diagnosticar qué llegó mal.
+- `combus ingest --force` omite las tres guardas (caso: cierre masivo legítimo de estaciones).
+- Los límites son constantes de `guards.py`; los porcentajes se evalúan con enteros, sin redondeos.
+- **No hay validación de rangos de precio.** Un precio atípico pero positivo se carga tal cual: cualquier umbral por combustible sería arbitrario y rechazaría datos legítimos (ver §16).
 
 ## 9. Errores, reintentos y observabilidad
 
@@ -260,6 +269,7 @@ combus-cl/
 │   ├── cli.py                  # Typer: ingest, health, migrate
 │   ├── migrate.py              # aplica schema.sql, seed.sql y db/migrations/
 │   ├── ingest.py               # orquesta una corrida
+│   ├── guards.py               # guardas de sanidad (§8)
 │   ├── config.py               # pydantic-settings
 │   ├── cne/
 │   │   ├── client.py           # login, token, GET, reintentos
@@ -274,7 +284,7 @@ combus-cl/
 │   ├── test_normalize.py
 │   ├── test_load.py            # contra Postgres real
 │   ├── test_ingest.py          # corridas y CLI
-│   └── test_guards.py          # (Fase 4)
+│   └── test_guards.py          # límites de las guardas
 ├── .github/workflows/
 │   ├── ci.yml                  # ruff + pyright + pytest
 │   └── ingest.yml              # cron cada hora
@@ -335,4 +345,4 @@ CI en cada PR: `ruff check`, `ruff format --check`, `pyright` (modo estricto), `
 2. **Términos de uso de la API del CNE**: ¿hay límites de tasa o restricciones de redistribución? Importa antes de abrir una API pública.
 3. **Plan de Supabase**: gratuito o de pago. Condiciona pausas por inactividad, respaldos automáticos y tamaño máximo.
 4. **Umbral de obsolescencia** (`is_stale`): ¿30 días es razonable?
-5. **Precios atípicos**: la muestra trae 11 precios fuera de lo esperable (`1`, `62`, `11495`, `99999,999`). Hoy se cargan tal cual, porque cualquier umbral sería arbitrario. ¿Conviene un rango plausible por combustible que los marque como advertencia?
+5. **Precios atípicos**: la muestra trae 11 precios fuera de lo esperable (`1`, `62`, `11495`, `99999,999`). Se cargan tal cual, por decisión explícita: no se valida un rango por combustible. Si más adelante molestan aguas abajo, se pueden filtrar en consulta o rehacer esta decisión.

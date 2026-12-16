@@ -11,8 +11,9 @@ from typer.testing import CliRunner
 from combus import ingest as ingest_module
 from combus.cli import app
 from combus.cne.client import CneHttpError, StationsDownload
+from combus.guards import GuardError
 from combus.ingest import run_ingest
-from tests.helpers import sample_raw, station
+from tests.helpers import bulk_raw, sample_raw, station
 
 PE = "pe1510101"
 
@@ -146,7 +147,7 @@ def test_failure_during_load_rolls_back_data_and_issues(
 def test_contract_errors_are_recorded_and_the_rest_is_loaded(
     pipeline_conn: psycopg.Connection,
 ) -> None:
-    raw = sample_raw()
+    raw = bulk_raw()
     del raw[1]["ubicacion"]
     bad_code = raw[1]["codigo"].strip()
 
@@ -166,7 +167,7 @@ def test_contract_errors_are_recorded_and_the_rest_is_loaded(
 
 
 def test_station_with_invalid_row_is_not_deactivated(pipeline_conn: psycopg.Connection) -> None:
-    raw = sample_raw()
+    raw = bulk_raw()
     _run(pipeline_conn, raw)
     station(raw, PE)["precios"]["93"]["precio"] = "no-numerico"
     del station(raw, PE)["ubicacion"]
@@ -201,6 +202,135 @@ def test_unknown_station_missing_from_payload_is_deactivated(
 
     assert result.counters is not None and result.counters.stations_deactivated == 1
     assert _count(pipeline_conn, "NOT is_active") == 1
+
+
+# ── Historial ────────────────────────────────────────────────────────────────
+
+
+def test_history_rows_are_counted_per_run(pipeline_conn: psycopg.Connection) -> None:
+    raw = sample_raw()
+    prices = sum(len(s.get("precios", {})) for s in raw)
+
+    first = _run(pipeline_conn, raw)
+    unchanged = _run(pipeline_conn, raw, reprocess=True)
+    station(raw, PE)["precios"]["93"]["precio"] = "1999.000"
+    station(raw, PE)["precios"]["93"]["fecha_actualizacion"] = "2027-01-15"
+    changed = _run(pipeline_conn, raw)
+
+    assert first.counters is not None and first.counters.prices_changed == prices
+    assert unchanged.counters is not None and unchanged.counters.prices_changed == 0
+    assert changed.counters is not None and changed.counters.prices_changed == 1
+    assert _run_row(pipeline_conn, changed.run_id)["prices_changed"] == 1
+
+
+# ── Guardas de sanidad ───────────────────────────────────────────────────────
+
+
+def _failed_runs(conn: psycopg.Connection) -> list[str]:
+    rows = conn.execute("SELECT error_message FROM combus.ingestion_run WHERE status = 'failed'")
+    return [r[0] for r in rows]
+
+
+def test_volume_drop_aborts_without_touching_data(pipeline_conn: psycopg.Connection) -> None:
+    raw = bulk_raw(100)
+    _run(pipeline_conn, raw)
+
+    with pytest.raises(GuardError, match="caída"):
+        _run(pipeline_conn, raw[:79])
+
+    assert _count(pipeline_conn, "is_active") == 100
+    assert _count(pipeline_conn) == 100
+    assert any("GuardError" in m for m in _failed_runs(pipeline_conn))
+
+
+def test_volume_drop_exactly_at_the_limit_is_accepted(pipeline_conn: psycopg.Connection) -> None:
+    raw = bulk_raw(100)
+    _run(pipeline_conn, raw)
+
+    result = _run(pipeline_conn, raw[:80])
+
+    assert result.counters is not None and result.counters.stations_deactivated == 20
+
+
+def test_force_skips_the_guards_and_becomes_the_new_baseline(
+    pipeline_conn: psycopg.Connection,
+) -> None:
+    raw = bulk_raw(100)
+    _run(pipeline_conn, raw)
+
+    forced = _run(pipeline_conn, raw[:50], force=True)
+
+    assert forced.counters is not None and forced.counters.stations_deactivated == 50
+    assert _count(pipeline_conn, "is_active") == 50
+    _run(pipeline_conn, raw[:45])  # frente a 50, es una caída del 10 %: pasa
+
+
+def test_failed_and_skipped_runs_are_not_the_volume_baseline(
+    pipeline_conn: psycopg.Connection,
+) -> None:
+    raw = bulk_raw(100)
+    _run(pipeline_conn, raw)
+    _run(pipeline_conn, raw)  # skipped_unchanged
+    with pytest.raises(GuardError):
+        _run(pipeline_conn, raw[:10])  # failed
+
+    result = _run(pipeline_conn, raw[:90])  # frente a 100 (la última exitosa): 10 %
+
+    assert result.status == "succeeded"
+
+
+def test_invalid_rows_above_two_percent_abort_and_record_the_issues(
+    pipeline_conn: psycopg.Connection,
+) -> None:
+    raw = bulk_raw(100)
+    for row in raw[:3]:
+        del row["ubicacion"]
+
+    with pytest.raises(GuardError, match="inválidas"):
+        _run(pipeline_conn, raw)
+
+    assert _count(pipeline_conn) == 0
+    failed_run = _row(pipeline_conn, "SELECT id FROM combus.ingestion_run WHERE status = 'failed'")[
+        0
+    ]
+    recorded = _row(
+        pipeline_conn,
+        "SELECT count(*) FROM combus.ingestion_error WHERE run_id = %s",
+        failed_run,
+    )[0]
+    assert recorded == 3  # sirven para diagnosticar por qué se abortó
+
+
+def test_invalid_rows_at_two_percent_are_accepted(pipeline_conn: psycopg.Connection) -> None:
+    raw = bulk_raw(100)
+    for row in raw[:2]:
+        del row["ubicacion"]
+
+    result = _run(pipeline_conn, raw)
+
+    assert result.counters is not None and result.counters.stations_invalid == 2
+    assert _count(pipeline_conn) == 98
+
+
+def test_empty_payload_is_aborted_and_force_does_not_crash(
+    pipeline_conn: psycopg.Connection,
+) -> None:
+    _run(pipeline_conn, sample_raw())
+
+    with pytest.raises(GuardError, match="no trae estaciones"):
+        _run(pipeline_conn, [])
+
+    forced = _run(pipeline_conn, [], force=True)
+    assert forced.counters is not None and forced.counters.stations_deactivated == 6
+
+
+def test_station_without_code_counts_as_invalid_row(pipeline_conn: psycopg.Connection) -> None:
+    raw = bulk_raw(100)
+    for row in raw[:3]:
+        row["codigo"] = "   "
+
+    with pytest.raises(GuardError, match="inválidas"):
+        _run(pipeline_conn, raw)
 
 
 # ── Comando `combus ingest` ──────────────────────────────────────────────────
@@ -253,3 +383,22 @@ def test_cli_ingest_reports_failure_with_exit_code_1(
     assert result.exit_code == 1
     assert "Ingesta fallida" in result.output
     assert "secret" not in result.output
+
+
+def test_cli_force_flag_skips_the_guards(cli_env: None, respx_mock: respx.MockRouter) -> None:
+    login = httpx.Response(200, json={"token": "t"})
+    respx_mock.post("https://cne.test/login").mock(return_value=login)
+    stations = respx_mock.get("https://cne.test/stations")
+    raw = sample_raw()
+    stations.mock(
+        side_effect=[httpx.Response(200, json=raw), httpx.Response(200, json=raw[:1])] * 2
+    )
+    runner = CliRunner()
+    assert runner.invoke(app, ["ingest"]).exit_code == 0
+
+    aborted = runner.invoke(app, ["ingest"])
+    forced = runner.invoke(app, ["ingest", "--force"])
+
+    assert aborted.exit_code == 1
+    assert "GuardError" in aborted.output and "caída" in aborted.output
+    assert forced.exit_code == 0, forced.output
