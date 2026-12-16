@@ -73,12 +73,35 @@ WHERE (station_price.price, station_price.source_updated_at, station_price.raw_f
 """
 
 
+# Se ejecuta ANTES de actualizar station_price: compara contra el precio vigente. Registra una fila
+# cuando la serie es nueva, cuando cambió el precio o la fecha de la fuente, o cuando la serie aún
+# no tiene historial (lo siembra). Si el origen corrige el precio sin cambiar la fecha, la fila de
+# esa fecha se actualiza para que el historial no contradiga al precio vigente.
+_INSERT_HISTORY = """
+INSERT INTO station_price_history (station_code, fuel_code, service_mode, price, source_updated_at)
+SELECT s.station_code, s.fuel_code, s.service_mode, s.price, s.source_updated_at
+FROM stg_price s
+LEFT JOIN station_price p
+  ON p.station_code = s.station_code AND p.fuel_code = s.fuel_code
+ AND p.service_mode = s.service_mode
+WHERE p.station_code IS NULL
+   OR (p.price, p.source_updated_at) IS DISTINCT FROM (s.price, s.source_updated_at)
+   OR NOT EXISTS (SELECT 1 FROM station_price_history h
+                  WHERE h.station_code = s.station_code AND h.fuel_code = s.fuel_code
+                    AND h.service_mode = s.service_mode)
+ON CONFLICT (station_code, fuel_code, service_mode, source_updated_at) DO UPDATE
+  SET price = EXCLUDED.price
+  WHERE station_price_history.price IS DISTINCT FROM EXCLUDED.price
+"""
+
+
 @dataclass(frozen=True)
 class LoadCounters:
     stations_seen: int
     stations_deactivated: int
     prices_upserted: int
     prices_deleted: int
+    history_rows: int
 
 
 def load(
@@ -177,6 +200,7 @@ def load(
     _sync_station_services(conn)
     _sync_chargers(conn, data)
 
+    history_rows = conn.execute(_INSERT_HISTORY).rowcount
     prices_upserted = conn.execute(_UPSERT_PRICE).rowcount
     prices_deleted = conn.execute(
         "DELETE FROM station_price p USING stg_station s WHERE p.station_code = s.code"
@@ -191,7 +215,9 @@ def load(
         (list(keep_active),),
     ).rowcount
 
-    return LoadCounters(len(data.stations), deactivated, prices_upserted, prices_deleted)
+    return LoadCounters(
+        len(data.stations), deactivated, prices_upserted, prices_deleted, history_rows
+    )
 
 
 def _copy(

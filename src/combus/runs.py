@@ -16,6 +16,7 @@ class RunCounters:
     stations_invalid: int
     stations_deactivated: int
     prices_upserted: int
+    prices_changed: int
 
 
 def start_run(conn: psycopg.Connection) -> int:
@@ -28,6 +29,15 @@ def last_succeeded_hash(conn: psycopg.Connection) -> str | None:
     row = conn.execute(
         "SELECT payload_sha256 FROM combus.ingestion_run"
         " WHERE status = 'succeeded' AND payload_sha256 IS NOT NULL"
+        " ORDER BY started_at DESC, id DESC LIMIT 1"
+    ).fetchone()
+    return row[0] if row else None
+
+
+def last_succeeded_stations(conn: psycopg.Connection) -> int | None:
+    row = conn.execute(
+        "SELECT stations_seen FROM combus.ingestion_run"
+        " WHERE status = 'succeeded' AND stations_seen IS NOT NULL"
         " ORDER BY started_at DESC, id DESC LIMIT 1"
     ).fetchone()
     return row[0] if row else None
@@ -56,7 +66,8 @@ def finish_run(
     conn.execute(
         "UPDATE combus.ingestion_run SET finished_at = now(), status = %s::combus.run_status,"
         " payload_sha256 = %s, stations_seen = %s, stations_invalid = %s,"
-        " stations_deactivated = %s, prices_upserted = %s, error_message = %s WHERE id = %s",
+        " stations_deactivated = %s, prices_upserted = %s, prices_changed = %s,"
+        " error_message = %s WHERE id = %s",
         (
             status,
             sha256,
@@ -64,6 +75,7 @@ def finish_run(
             counters.stations_invalid if counters else None,
             counters.stations_deactivated if counters else None,
             counters.prices_upserted if counters else None,
+            counters.prices_changed if counters else None,
             error_message[:MAX_ERROR_MESSAGE] if error_message else None,
             run_id,
         ),

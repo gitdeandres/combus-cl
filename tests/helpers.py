@@ -34,3 +34,18 @@ def price(**overrides: str) -> dict[str, str]:
         "tipo_atencion": "Asistido",
     }
     return {**base, **overrides}
+
+
+def bulk_raw(count: int = 100) -> list[dict[str, Any]]:
+    """Payload de ``count`` estaciones: la muestra más copias con códigos únicos.
+
+    Las guardas de sanidad miden porcentajes, así que los tests de filas inválidas o de caída
+    de volumen necesitan un payload lo bastante grande.
+    """
+    raw = sample_raw()
+    template = raw[0]
+    for i in range(len(raw), count):
+        clone = copy.deepcopy(template)
+        clone["codigo"] = f"bulk{i:04d}"
+        raw.append(clone)
+    return raw[:count]

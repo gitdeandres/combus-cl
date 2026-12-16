@@ -76,6 +76,8 @@ class NormalizedData:
     issues: list[Issue] = field(default_factory=list[Issue])
     # Estaciones omitidas por completo (no se deben desactivar por no estar cargadas).
     rejected_codes: set[str] = field(default_factory=set[str])
+    # Filas omitidas por completo (incluye las sin código, que no entran en `rejected_codes`).
+    rejected_rows: int = 0
 
     def error(self, station_code: str | None, detail: str) -> None:
         self.issues.append(Issue(station_code, detail, "error"))
@@ -93,6 +95,7 @@ def normalize(stations: Sequence[Station], fuels: Mapping[str, str]) -> Normaliz
         reason = _station_problem(st, code, seen)
         if reason:
             out.error(code or None, reason)
+            out.rejected_rows += 1
             if code:
                 out.rejected_codes.add(code)
             continue

@@ -17,6 +17,7 @@ TABLES: dict[str, LiteralString] = {
     "station_service": "station_code, service_id",
     "station_charger": "id",
     "station_price": "station_code, fuel_code, service_mode",
+    "station_price_history": "station_code, fuel_code, service_mode, source_updated_at",
 }
 STATION_COLUMNS: LiteralString = (
     "code, brand_id, commune_code, address, latitude, longitude, in_maintenance,"
@@ -95,7 +96,7 @@ def test_first_load_populates_everything(pipeline_conn: psycopg.Connection) -> N
 
     counters = _load(pipeline_conn, raw)
 
-    assert counters == LoadCounters(len(raw), 0, expected_prices, 0)
+    assert counters == LoadCounters(len(raw), 0, expected_prices, 0, expected_prices)
     assert _n(pipeline_conn, "station") == len(raw)
     assert _n(pipeline_conn, "station_price") == expected_prices
     assert _n(pipeline_conn, "station_charger") > 0
@@ -110,7 +111,7 @@ def test_second_load_of_same_payload_changes_nothing(pipeline_conn: psycopg.Conn
 
     counters = _load(pipeline_conn, raw)
 
-    assert counters == LoadCounters(len(raw), 0, 0, 0)
+    assert counters == LoadCounters(len(raw), 0, 0, 0, 0)
     assert _snapshot(pipeline_conn) == before  # incluye ids de cargadores y updated_at
 
 
@@ -276,3 +277,107 @@ def test_price_with_unknown_fuel_is_not_loaded(pipeline_conn: psycopg.Connection
     _load(pipeline_conn, raw)
 
     assert _prices_of(pipeline_conn, PE) == 1
+
+
+# ── Historial de precios ─────────────────────────────────────────────────────
+
+
+def _history(conn: psycopg.Connection, code: str, fuel: str, mode: str) -> list[tuple[Any, Any]]:
+    rows = conn.execute(
+        "SELECT source_updated_at, price FROM combus.station_price_history"
+        " WHERE station_code = %s AND fuel_code = %s AND service_mode = %s"
+        " ORDER BY source_updated_at",
+        (code, fuel, mode),
+    )
+    return [(r[0], float(r[1])) for r in rows]
+
+
+def test_first_load_seeds_history_with_current_prices(pipeline_conn: psycopg.Connection) -> None:
+    raw = sample_raw()
+
+    counters = _load(pipeline_conn, raw)
+
+    expected = sum(len(s.get("precios", {})) for s in raw)
+    assert counters.history_rows == expected
+    assert _n(pipeline_conn, "station_price_history") == expected
+
+
+def test_price_change_appends_a_history_row_and_keeps_the_old_one(
+    pipeline_conn: psycopg.Connection,
+) -> None:
+    raw = sample_raw()
+    _load(pipeline_conn, raw)
+    p = station(raw, PE)["precios"]["93"]
+    old_price = float(p["precio"])
+    p["precio"] = "1999.000"
+    p["fecha_actualizacion"] = "2027-01-15"
+
+    counters = _load(pipeline_conn, raw)
+
+    assert counters.history_rows == 1
+    history = _history(pipeline_conn, PE, "93", "assisted")
+    assert [price for _, price in history][-2:] == [old_price, 1999.0]
+
+
+def test_new_source_timestamp_with_same_price_is_recorded(
+    pipeline_conn: psycopg.Connection,
+) -> None:
+    raw = sample_raw()
+    _load(pipeline_conn, raw)
+    station(raw, PE)["precios"]["93"]["fecha_actualizacion"] = "2027-02-01"
+
+    counters = _load(pipeline_conn, raw)
+
+    assert counters.history_rows == 1
+    assert len(_history(pipeline_conn, PE, "93", "assisted")) == 2
+
+
+def test_price_corrected_in_place_updates_the_history_row_of_that_timestamp(
+    pipeline_conn: psycopg.Connection,
+) -> None:
+    raw = sample_raw()
+    _load(pipeline_conn, raw)
+    before = _history(pipeline_conn, PE, "93", "assisted")
+    station(raw, PE)["precios"]["93"]["precio"] = "1777.000"
+
+    counters = _load(pipeline_conn, raw)
+
+    after = _history(pipeline_conn, PE, "93", "assisted")
+    assert counters.history_rows == 1
+    assert len(after) == len(before)
+    assert after[-1][1] == 1777.0
+
+
+def test_history_survives_series_removal_and_reappearance_without_duplicates(
+    pipeline_conn: psycopg.Connection,
+) -> None:
+    raw = sample_raw()
+    _load(pipeline_conn, raw)
+    removed = station(raw, PE)["precios"].pop("A93")
+    expected = _history(pipeline_conn, PE, "93", "self_service")
+
+    _load(pipeline_conn, raw)
+    assert _history(pipeline_conn, PE, "93", "self_service") == expected
+
+    station(raw, PE)["precios"]["A93"] = removed
+    counters = _load(pipeline_conn, raw)
+
+    assert counters.history_rows == 0
+    assert _history(pipeline_conn, PE, "93", "self_service") == expected
+
+
+def test_stations_with_history_cannot_be_deleted(pipeline_conn: psycopg.Connection) -> None:
+    _load(pipeline_conn, sample_raw())
+
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        pipeline_conn.execute("DELETE FROM combus.station WHERE code = %s", (PE,))
+
+
+def test_series_without_history_are_seeded(pipeline_conn: psycopg.Connection) -> None:
+    raw = sample_raw()
+    _load(pipeline_conn, raw)
+    pipeline_conn.execute("DELETE FROM combus.station_price_history")
+
+    counters = _load(pipeline_conn, raw)
+
+    assert counters.history_rows == _n(pipeline_conn, "station_price")
