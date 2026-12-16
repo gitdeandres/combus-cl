@@ -30,6 +30,7 @@ Medidos sobre una muestra completa descargada de la API:
 | `en_mantenimiento = 1` | 2 estaciones |
 | `horario_atencion` | `null` en 1.692; texto libre en 125 |
 | Token de login | JWT con vida de 3.600 s (`exp − iat`) |
+| Formato de coordenadas | 24 estaciones con espacios, `\r\n` o coma como separador decimal |
 
 El volumen es pequeño (un ciclo completo cabe en memoria y se procesa en segundos), así que se prioriza la **simplicidad y la corrección** sobre el rendimiento.
 
@@ -187,7 +188,7 @@ La validación pydantic es estricta con la forma esperada del payload (tipos y c
 | `ubicacion.nombre_region` / `codigo_region` | `region.name` / `region.code` |
 | `ubicacion.nombre_comuna` / `codigo_comuna` | `commune.name` / `commune.code` |
 | `ubicacion.direccion` | `station.address`; validar que no traiga mojibake y forzar UTF-8 al leer |
-| `ubicacion.latitud/longitud` | `Decimal`; rechazar fuera de Chile (lat −56…−17, lon −110…−66, que incluye Isla de Pascua) y registrar el error |
+| `ubicacion.latitud/longitud` | Limpieza de formato en el modelo: `strip()` y coma → punto (24 estaciones traen espacios, saltos de línea o coma decimal). Luego `Decimal`; rechazar fuera de Chile (lat −56…−17, lon −110…−66, que incluye Isla de Pascua) y registrar el error |
 | `en_mantenimiento` | `station.in_maintenance` (`0/1` → boolean) |
 | `horario_atencion` | `station.opening_hours`, tal cual |
 | `punto_electrico[].tiene_cable` | `"SI"` → `true`, `"NO"` → `false`, otro → `NULL` |
@@ -258,7 +259,7 @@ combus-cl/
 │   ├── config.py               # pydantic-settings
 │   ├── cne/
 │   │   ├── client.py           # login, token, GET, reintentos
-│   │   └── models.py           # modelos pydantic del contrato
+│   │   └── models.py           # modelos pydantic del contrato y parse_stations
 │   ├── normalize.py
 │   ├── load.py
 │   ├── runs.py                 # ingestion_run, guardas
