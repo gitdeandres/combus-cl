@@ -1,0 +1,444 @@
+[
+  {
+    "codigo": "co210112",
+    "en_mantenimiento": 0,
+    "horario_atencion": null,
+    "razon_social": "REDACTED",
+    "distribuidor": {
+      "marca": "COPEC",
+      "logo": "https://api.bencinaenlinea.cl/storage/logo/1697478048_logo5.jpg"
+    },
+    "servicios": {
+      "Cajero automático": false,
+      "Baño público": false,
+      "Farmacia": false,
+      "Tienda de conveniencia": true,
+      "Compresor de aire para neumáticos": false,
+      "Lavado de autos": false,
+      "Área de juegos para menores de edad": false,
+      "Servicios mantención": false,
+      "Surtidor para camiones": false,
+      "Duchas": false,
+      "Lubricentro": false,
+      "AdBlue Granel": false,
+      "Generador": false
+    },
+    "metodos_de_pago": {
+      "Efectivo": true,
+      "Cheque": false,
+      "Tarjeta Grandes Tiendas": false,
+      "Tarjetas Bancarias": false,
+      "Tarjeta de Crédito": false,
+      "Tarjeta de Débito": false,
+      "App de pago": false,
+      "Billetera Digital": false
+    },
+    "ubicacion": {
+      "nombre_region": "Antofagasta",
+      "codigo_region": "02",
+      "nombre_comuna": "Antofagasta",
+      "codigo_comuna": "02101",
+      "direccion": "Av. Pedro Edmundo Perez Zujovic 10675",
+      "latitud": "-23.576324",
+      "longitud": "-70.39400219999999"
+    },
+    "punto_electrico": [
+      {
+        "tiene_cable": "SI",
+        "conexion": "DC",
+        "tipo_conexion": "CHADEMO",
+        "potencia_unitaria_kw": 50,
+        "cantidad_conectores": 1
+      },
+      {
+        "tiene_cable": "SI",
+        "conexion": "AC",
+        "tipo_conexion": "DCTIPO2",
+        "potencia_unitaria_kw": 43,
+        "cantidad_conectores": 1
+      },
+      {
+        "tiene_cable": "SI",
+        "conexion": "DC",
+        "tipo_conexion": "ACTIPO2",
+        "potencia_unitaria_kw": 50,
+        "cantidad_conectores": 1
+      }
+    ],
+    "precios": {
+      "93": {
+        "unidad_cobro": "$/L",
+        "precio": "1657.000",
+        "fecha_actualizacion": "2026-10-26",
+        "hora_actualizacion": "11:21:20",
+        "tipo_atencion": "Asistido"
+      },
+      "97": {
+        "unidad_cobro": "$/L",
+        "precio": "1717.000",
+        "fecha_actualizacion": "2026-10-26",
+        "hora_actualizacion": "11:21:20",
+        "tipo_atencion": "Asistido"
+      },
+      "DI": {
+        "unidad_cobro": "$/L",
+        "precio": "1660.000",
+        "fecha_actualizacion": "2026-10-26",
+        "hora_actualizacion": "11:21:20",
+        "tipo_atencion": "Asistido"
+      },
+      "95": {
+        "unidad_cobro": "$/L",
+        "precio": "1690.000",
+        "fecha_actualizacion": "2026-10-26",
+        "hora_actualizacion": "11:21:20",
+        "tipo_atencion": "Asistido"
+      }
+    }
+  },
+  {
+    "codigo": "pe1510101",
+    "en_mantenimiento": 0,
+    "horario_atencion": null,
+    "razon_social": "REDACTED",
+    "distribuidor": {
+      "marca": "ARAMCO",
+      "logo": "https://api.bencinaenlinea.cl/storage/logo/1715355420_Aramco1.jpg"
+    },
+    "servicios": {
+      "Cajero automático": false,
+      "Baño público": false,
+      "Farmacia": false,
+      "Tienda de conveniencia": false,
+      "Compresor de aire para neumáticos": true,
+      "Lavado de autos": true,
+      "Área de juegos para menores de edad": false,
+      "Servicios mantención": false,
+      "Surtidor para camiones": false,
+      "Duchas": false,
+      "Lubricentro": false,
+      "AdBlue Granel": false,
+      "Generador": false
+    },
+    "metodos_de_pago": {
+      "Efectivo": true,
+      "Cheque": false,
+      "Tarjeta Grandes Tiendas": false,
+      "Tarjetas Bancarias": false,
+      "Tarjeta de Crédito": true,
+      "Tarjeta de Débito": true,
+      "App de pago": false,
+      "Billetera Digital": false
+    },
+    "ubicacion": {
+      "nombre_region": "Arica y Parinacota",
+      "codigo_region": "15",
+      "nombre_comuna": "Arica",
+      "codigo_comuna": "15101",
+      "direccion": "18 de Septiembre/Lastarria 1709",
+      "latitud": "-18.484933366280334",
+      "longitud": "-70.30287623405457"
+    },
+    "punto_electrico": [],
+    "precios": {
+      "A93": {
+        "unidad_cobro": "$/L",
+        "precio": "1606.000",
+        "fecha_actualizacion": "2026-12-03",
+        "hora_actualizacion": "13:25:14",
+        "tipo_atencion": "Autoservicio"
+      },
+      "A95": {
+        "unidad_cobro": "$/L",
+        "precio": "1636.000",
+        "fecha_actualizacion": "2026-12-03",
+        "hora_actualizacion": "13:25:14",
+        "tipo_atencion": "Autoservicio"
+      },
+      "A97": {
+        "unidad_cobro": "$/L",
+        "precio": "1662.000",
+        "fecha_actualizacion": "2026-12-03",
+        "hora_actualizacion": "13:25:14",
+        "tipo_atencion": "Autoservicio"
+      },
+      "ADI": {
+        "unidad_cobro": "$/L",
+        "precio": "1537.000",
+        "fecha_actualizacion": "2026-12-03",
+        "hora_actualizacion": "13:25:14",
+        "tipo_atencion": "Autoservicio"
+      },
+      "93": {
+        "unidad_cobro": "$/L",
+        "precio": "1621.000",
+        "fecha_actualizacion": "2026-12-03",
+        "hora_actualizacion": "13:25:14",
+        "tipo_atencion": "Asistido"
+      },
+      "97": {
+        "unidad_cobro": "$/L",
+        "precio": "1677.000",
+        "fecha_actualizacion": "2026-12-03",
+        "hora_actualizacion": "13:25:14",
+        "tipo_atencion": "Asistido"
+      },
+      "DI": {
+        "unidad_cobro": "$/L",
+        "precio": "1552.000",
+        "fecha_actualizacion": "2026-12-03",
+        "hora_actualizacion": "13:25:14",
+        "tipo_atencion": "Asistido"
+      },
+      "95": {
+        "unidad_cobro": "$/L",
+        "precio": "1651.000",
+        "fecha_actualizacion": "2026-12-03",
+        "hora_actualizacion": "13:25:14",
+        "tipo_atencion": "Asistido"
+      }
+    }
+  },
+  {
+    "codigo": "li410201",
+    "en_mantenimiento": 0,
+    "horario_atencion": null,
+    "razon_social": "REDACTED",
+    "distribuidor": {
+      "marca": "LIPIGAS",
+      "logo": "https://api.bencinaenlinea.cl/storage/logo/1697478349_logo24.jpg"
+    },
+    "servicios": {
+      "Cajero automático": false,
+      "Baño público": false,
+      "Farmacia": false,
+      "Tienda de conveniencia": false,
+      "Compresor de aire para neumáticos": false,
+      "Lavado de autos": false,
+      "Área de juegos para menores de edad": false,
+      "Servicios mantención": false,
+      "Surtidor para camiones": false,
+      "Duchas": false,
+      "Lubricentro": false,
+      "AdBlue Granel": false,
+      "Generador": false
+    },
+    "metodos_de_pago": {
+      "Efectivo": true,
+      "Cheque": false,
+      "Tarjeta Grandes Tiendas": false,
+      "Tarjetas Bancarias": false,
+      "Tarjeta de Crédito": false,
+      "Tarjeta de Débito": false,
+      "App de pago": false,
+      "Billetera Digital": false
+    },
+    "ubicacion": {
+      "nombre_region": "Coquimbo",
+      "codigo_region": "04",
+      "nombre_comuna": "Coquimbo",
+      "codigo_comuna": "04102",
+      "direccion": "BARRIO INDUSTRIAL SITIO 62 000",
+      "latitud": "-29.971535213930757",
+      "longitud": "-71.26474857330322"
+    },
+    "punto_electrico": []
+  },
+  {
+    "codigo": "co1312803",
+    "en_mantenimiento": 1,
+    "horario_atencion": null,
+    "razon_social": "REDACTED",
+    "distribuidor": {
+      "marca": "COPEC",
+      "logo": "https://api.bencinaenlinea.cl/storage/logo/1697478048_logo5.jpg"
+    },
+    "servicios": {
+      "Cajero automático": false,
+      "Baño público": false,
+      "Farmacia": false,
+      "Tienda de conveniencia": false,
+      "Compresor de aire para neumáticos": true,
+      "Lavado de autos": false,
+      "Área de juegos para menores de edad": false,
+      "Servicios mantención": false,
+      "Surtidor para camiones": false,
+      "Duchas": false,
+      "Lubricentro": false,
+      "AdBlue Granel": false,
+      "Generador": false
+    },
+    "metodos_de_pago": {
+      "Efectivo": true,
+      "Cheque": false,
+      "Tarjeta Grandes Tiendas": false,
+      "Tarjetas Bancarias": false,
+      "Tarjeta de Crédito": true,
+      "Tarjeta de Débito": true,
+      "App de pago": true,
+      "Billetera Digital": false
+    },
+    "ubicacion": {
+      "nombre_region": "Metropolitana de Santiago",
+      "codigo_region": "13",
+      "nombre_comuna": "Renca",
+      "codigo_comuna": "13128",
+      "direccion": "Domingo Santa María 3329",
+      "latitud": "-33.40908199348367",
+      "longitud": "-70.69306161509716"
+    },
+    "punto_electrico": [],
+    "precios": {
+      "93": {
+        "unidad_cobro": "$/L",
+        "precio": "1505.000",
+        "fecha_actualizacion": "2026-12-03",
+        "hora_actualizacion": "07:49:33",
+        "tipo_atencion": "Asistido"
+      },
+      "95": {
+        "unidad_cobro": "$/L",
+        "precio": "1540.000",
+        "fecha_actualizacion": "2026-12-03",
+        "hora_actualizacion": "07:49:33",
+        "tipo_atencion": "Asistido"
+      },
+      "97": {
+        "unidad_cobro": "$/L",
+        "precio": "1602.000",
+        "fecha_actualizacion": "2026-12-03",
+        "hora_actualizacion": "07:49:33",
+        "tipo_atencion": "Asistido"
+      },
+      "KE": {
+        "unidad_cobro": "$/L",
+        "precio": "1468.000",
+        "fecha_actualizacion": "2026-12-10",
+        "hora_actualizacion": "09:00:01",
+        "tipo_atencion": "Asistido"
+      },
+      "DI": {
+        "unidad_cobro": "$/L",
+        "precio": "1449.000",
+        "fecha_actualizacion": "2026-11-19",
+        "hora_actualizacion": "07:43:47",
+        "tipo_atencion": "Asistido"
+      }
+    }
+  },
+  {
+    "codigo": "pb151016",
+    "en_mantenimiento": 0,
+    "horario_atencion": "Domingo y Festivos 08:30:00 a 12:30:00",
+    "razon_social": "REDACTED",
+    "distribuidor": {
+      "marca": "Sin Bandera",
+      "logo": "https://api.bencinaenlinea.cl/"
+    },
+    "servicios": {
+      "Cajero automático": false,
+      "Baño público": true,
+      "Farmacia": false,
+      "Tienda de conveniencia": false,
+      "Compresor de aire para neumáticos": false,
+      "Lavado de autos": false,
+      "Área de juegos para menores de edad": false,
+      "Servicios mantención": true,
+      "Surtidor para camiones": true,
+      "Duchas": false,
+      "Lubricentro": true,
+      "AdBlue Granel": false,
+      "Generador": true
+    },
+    "metodos_de_pago": {
+      "Efectivo": true,
+      "Cheque": false,
+      "Tarjeta Grandes Tiendas": false,
+      "Tarjetas Bancarias": false,
+      "Tarjeta de Crédito": true,
+      "Tarjeta de Débito": true,
+      "App de pago": false,
+      "Billetera Digital": false
+    },
+    "ubicacion": {
+      "nombre_region": "Arica y Parinacota",
+      "codigo_region": "15",
+      "nombre_comuna": "Arica",
+      "codigo_comuna": "15101",
+      "direccion": "Valle de Azapa km 13.5 0",
+      "latitud": "-18.526735",
+      "longitud": "-70.166358"
+    },
+    "punto_electrico": [],
+    "precios": {
+      "DI": {
+        "unidad_cobro": "$/L",
+        "precio": "1540.000",
+        "fecha_actualizacion": "2026-12-03",
+        "hora_actualizacion": "11:53:51",
+        "tipo_atencion": "Asistido"
+      },
+      "95": {
+        "unidad_cobro": "$/L",
+        "precio": "1628.000",
+        "fecha_actualizacion": "2026-12-03",
+        "hora_actualizacion": "11:53:51",
+        "tipo_atencion": "Asistido"
+      }
+    }
+  },
+  {
+    "codigo": "ab1510101",
+    "en_mantenimiento": 0,
+    "horario_atencion": null,
+    "razon_social": "REDACTED",
+    "distribuidor": {
+      "marca": "ABASTIBLE",
+      "logo": "https://api.bencinaenlinea.cl/storage/logo/1697478278_logo23.jpg"
+    },
+    "servicios": {
+      "Cajero automático": false,
+      "Baño público": false,
+      "Farmacia": false,
+      "Tienda de conveniencia": false,
+      "Compresor de aire para neumáticos": false,
+      "Lavado de autos": false,
+      "Área de juegos para menores de edad": false,
+      "Servicios mantención": false,
+      "Surtidor para camiones": false,
+      "Duchas": false,
+      "Lubricentro": false,
+      "AdBlue Granel": false,
+      "Generador": false
+    },
+    "metodos_de_pago": {
+      "Efectivo": true,
+      "Cheque": false,
+      "Tarjeta Grandes Tiendas": false,
+      "Tarjetas Bancarias": false,
+      "Tarjeta de Crédito": false,
+      "Tarjeta de Débito": false,
+      "App de pago": false,
+      "Billetera Digital": false
+    },
+    "ubicacion": {
+      "nombre_region": "Arica y Parinacota",
+      "codigo_region": "15",
+      "nombre_comuna": "Arica",
+      "codigo_comuna": "15101",
+      "direccion": "Alejandro Azolas 2693",
+      "latitud": "-18.4672066",
+      "longitud": "-70.2934421"
+    },
+    "punto_electrico": [],
+    "precios": {
+      "GLP": {
+        "unidad_cobro": "$/m3",
+        "precio": "625.000",
+        "fecha_actualizacion": "2026-10-20",
+        "hora_actualizacion": "11:30:26",
+        "tipo_atencion": "Asistido"
+      }
+    }
+  }
+]
