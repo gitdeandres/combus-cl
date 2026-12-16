@@ -119,6 +119,11 @@ CREATE TABLE ingestion_error (
 );
 CREATE INDEX ingestion_error_run_idx ON ingestion_error(run_id);
 
+CREATE TABLE schema_migration (
+  name        TEXT PRIMARY KEY,
+  applied_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE VIEW v_station_price AS
 SELECT p.*,
        p.source_updated_at < now() - interval '30 days' AS is_stale
@@ -136,3 +141,4 @@ ALTER TABLE station_price         ENABLE ROW LEVEL SECURITY;
 ALTER TABLE station_price_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ingestion_run         ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ingestion_error       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE schema_migration      ENABLE ROW LEVEL SECURITY;
