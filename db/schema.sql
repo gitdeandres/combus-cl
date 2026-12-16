@@ -115,6 +115,7 @@ CREATE TABLE ingestion_error (
   id            BIGSERIAL PRIMARY KEY,
   run_id        BIGINT NOT NULL REFERENCES ingestion_run(id) ON DELETE CASCADE,
   station_code  TEXT,
+  severity      TEXT   NOT NULL DEFAULT 'error' CHECK (severity IN ('error', 'warning')),
   detail        TEXT   NOT NULL
 );
 CREATE INDEX ingestion_error_run_idx ON ingestion_error(run_id);

@@ -117,7 +117,7 @@ ingestion_run 1─< ingestion_error
 | `station_charger` | Puntos de carga eléctrica (0..n por estación, sin id en el origen) | `conexion` y `tipo_conexion` se guardan como vienen |
 | `station_price` | Precio **vigente** por estación + combustible + modalidad | PK `(station_code, fuel_code, service_mode)` |
 | `station_price_history` | Cada precio observado, append-only | Ver §5.4 |
-| `ingestion_run` / `ingestion_error` | Bitácora operativa de cada corrida y sus filas rechazadas | Base de las guardas y de `combus health` |
+| `ingestion_run` / `ingestion_error` | Bitácora operativa de cada corrida y sus incidencias | `severity` distingue `error` (se omitió la estación o el dato) de `warning` (se conservó con una corrección). Base de las guardas y de `combus health` |
 | `schema_migration` | Migraciones numeradas ya aplicadas | Lo usa `combus migrate` (§13) |
 | `v_station_price` (vista) | `station_price` + `is_stale` | Obsoleto si `source_updated_at` tiene más de 30 días; cambiar el umbral implica reemplazar la vista |
 
@@ -181,14 +181,14 @@ La validación pydantic es estricta con la forma esperada del payload (tipos y c
 
 | Campo origen | Regla |
 |---|---|
-| `codigo` | `strip()`; clave primaria de `station` |
+| `codigo` | `strip()`; clave primaria de `station`. Vacío o duplicado en el payload → se omite la estación |
 | `distribuidor.marca` | `strip()`; upsert en `brand` por nombre; el logo se actualiza si cambia |
-| `distribuidor.logo` | Si termina en `/` (URL sin archivo) → `NULL` |
+| `distribuidor.logo` | Si termina en `/` (URL sin archivo) → `NULL`. Un logo nulo **no borra** uno ya guardado; si una marca trae varios logos distintos en un payload, se usa el primero y se advierte |
 | `servicios` | Solo los `true` generan fila en `station_service`; las claves nuevas se agregan a `service` |
-| `ubicacion.nombre_region` / `codigo_region` | `region.name` / `region.code` |
-| `ubicacion.nombre_comuna` / `codigo_comuna` | `commune.name` / `commune.code` |
+| `ubicacion.nombre_region` / `codigo_region` | `region.name` / `region.code`; el código debe tener 2 caracteres y el nombre no estar vacío, o se omite la estación |
+| `ubicacion.nombre_comuna` / `codigo_comuna` | `commune.name` / `commune.code`; el código debe tener 5 caracteres, o se omite la estación |
 | `ubicacion.direccion` | `station.address`; validar que no traiga mojibake y forzar UTF-8 al leer |
-| `ubicacion.latitud/longitud` | Limpieza de formato en el modelo: `strip()` y coma → punto (24 estaciones traen espacios, saltos de línea o coma decimal). Luego `Decimal`; rechazar fuera de Chile (lat −56…−17, lon −110…−66, que incluye Isla de Pascua) y registrar el error |
+| `ubicacion.latitud/longitud` | Limpieza de formato en el modelo: `strip()` y coma → punto (24 estaciones traen espacios, saltos de línea o coma decimal). Luego `Decimal` con 7 decimales. Fuera de Chile (lat −56…−17, lon −110…−66, que incluye Isla de Pascua) → **la estación se conserva con coordenadas `NULL`** y se registra una advertencia (no se pierden sus precios) |
 | `en_mantenimiento` | `station.in_maintenance` (`0/1` → boolean) |
 | `horario_atencion` | `station.opening_hours`, tal cual |
 | `punto_electrico[].tiene_cable` | `"SI"` → `true`, `"NO"` → `false`, otro → `NULL` |
@@ -197,24 +197,27 @@ La validación pydantic es estricta con la forma esperada del payload (tipos y c
 | `punto_electrico[].potencia_unitaria_kw` / `cantidad_conectores` | `station_charger.power_kw` / `connector_count` |
 | `precios.<clave>` | `fuel_code` = clave sin la `A` inicial **solo si** `tipo_atencion = Autoservicio`; `raw_fuel_code` conserva la clave original. Una clave desconocida se registra en `ingestion_error` y se omite esa fila, sin romper la corrida |
 | `precios.*.tipo_atencion` | `Asistido` → `assisted`, `Autoservicio` → `self_service`; ante discrepancia con el prefijo, **manda `tipo_atencion`** y se registra una advertencia |
-| `precios.*.unidad_cobro` | Se valida contra `fuel_type.unit`; no se almacena por fila |
-| `precios.*.precio` | `Decimal` a 3 decimales; rechazar `≤ 0` |
+| `precios.*.unidad_cobro` | Se valida contra `fuel_type.unit` (si difiere, se omite el precio); no se almacena por fila |
+| `precios.*.precio` | `Decimal` a 3 decimales; se omite si es `≤ 0` o no cabe en `NUMERIC(10,3)`. Dos claves que resuelven al mismo combustible y modalidad: se conserva la más reciente y se advierte |
 | `fecha_actualizacion` + `hora_actualizacion` | Se combinan en zona `America/Santiago` y se almacenan como `TIMESTAMPTZ` |
 | `razon_social`, `metodos_de_pago` | **No se almacenan** |
 
 ## 7. Carga idempotente
 
-Todo dentro de **una transacción**; si algo falla, se revierte y la corrida queda `failed`.
+Todo dentro de **una transacción** (datos, incidencias y cierre de la corrida): si algo falla, se revierte y la corrida queda `failed`.
 
-1. `CREATE TEMP TABLE stg_*` y `COPY` de las filas normalizadas.
-2. Upsert de `region`, `commune`, `brand`, `service`.
-3. Upsert de `station` (`ON CONFLICT (code) DO UPDATE`, con `is_active = true`, `last_seen_at = now()`, `updated_at = now()`).
-4. Reemplazo de hijos por estación: `station_service` y `station_charger` (delete + insert para las estaciones del payload).
-5. Historial: insertar en `station_price_history` las filas de `stg_price` cuyo `(precio, source_updated_at)` difiera del vigente.
-6. Upsert de `station_price`; eliminar las series ausentes del payload para las estaciones presentes.
-7. Desactivar las estaciones no vistas en esta corrida (`is_active = false`).
+1. `CREATE TEMP TABLE stg_*` (`ON COMMIT DROP`) y `COPY` de las filas normalizadas.
+2. Upsert de `region`, `commune`, `brand`, `service`, escribiendo solo las filas que cambian.
+3. Upsert de `station`. `last_seen_at` se actualiza siempre; `updated_at` solo si cambió algún dato (incluida la reactivación).
+4. Servicios: se borran los que ya no están y se insertan los nuevos (`station_service`).
+5. Puntos de carga: no tienen identificador en el origen, así que se compara el contenido por estación y **solo se reemplazan los de las estaciones cuyo conjunto cambió**; así los `id` no se regeneran en cada corrida.
+6. *(Fase 4)* Historial: insertar en `station_price_history` las filas de `stg_price` cuyo `(precio, source_updated_at)` difiera del vigente, antes de modificar `station_price`.
+7. Upsert de `station_price` solo de las filas distintas; se eliminan las series ausentes del payload para las estaciones presentes (incluidos los precios omitidos por inválidos).
+8. Desactivar las estaciones no vistas en esta corrida (`is_active = false`), **excepto** las cuya fila vino inválida en esta corrida: no se sabe si siguen existiendo.
 
-Ejecutar dos veces el mismo payload produce **cero cambios** en la segunda corrida. Esa es la propiedad principal que hay que probar.
+Cargar dos veces el mismo payload no escribe ningún dato (solo cambia `last_seen_at`). Esa es la propiedad principal y está cubierta por tests; `combus ingest --reprocess` permite ejecutarla aunque el hash no haya cambiado.
+
+**Orquestación** (`ingest.py`): la conexión va en `autocommit` y cada transacción se abre explícitamente. La corrida se registra y se confirma antes de descargar, de modo que un fallo deja siempre una fila `failed` con su motivo. El corto circuito por hash compara con la última corrida `succeeded`.
 
 ## 8. Guardas de sanidad
 
@@ -256,20 +259,22 @@ combus-cl/
 ├── src/combus/
 │   ├── cli.py                  # Typer: ingest, health, migrate
 │   ├── migrate.py              # aplica schema.sql, seed.sql y db/migrations/
+│   ├── ingest.py               # orquesta una corrida
 │   ├── config.py               # pydantic-settings
 │   ├── cne/
 │   │   ├── client.py           # login, token, GET, reintentos
 │   │   └── models.py           # modelos pydantic del contrato y parse_stations
-│   ├── normalize.py
-│   ├── load.py
-│   ├── runs.py                 # ingestion_run, guardas
+│   ├── normalize.py            # contrato → filas (funciones puras)
+│   ├── load.py                 # staging + upserts idempotentes
+│   ├── runs.py                 # ingestion_run / ingestion_error
 │   └── db.py                   # conexión psycopg
 ├── tests/
 │   ├── conftest.py             # base temporal por test (TEST_DATABASE_URL)
 │   ├── fixtures/               # muestra recortada y anonimizada
 │   ├── test_normalize.py
-│   ├── test_load_idempotent.py # contra Postgres real
-│   └── test_guards.py
+│   ├── test_load.py            # contra Postgres real
+│   ├── test_ingest.py          # corridas y CLI
+│   └── test_guards.py          # (Fase 4)
 ├── .github/workflows/
 │   ├── ci.yml                  # ruff + pyright + pytest
 │   └── ingest.yml              # cron cada hora
@@ -330,3 +335,4 @@ CI en cada PR: `ruff check`, `ruff format --check`, `pyright` (modo estricto), `
 2. **Términos de uso de la API del CNE**: ¿hay límites de tasa o restricciones de redistribución? Importa antes de abrir una API pública.
 3. **Plan de Supabase**: gratuito o de pago. Condiciona pausas por inactividad, respaldos automáticos y tamaño máximo.
 4. **Umbral de obsolescencia** (`is_stale`): ¿30 días es razonable?
+5. **Precios atípicos**: la muestra trae 11 precios fuera de lo esperable (`1`, `62`, `11495`, `99999,999`). Hoy se cargan tal cual, porque cualquier umbral sería arbitrario. ¿Conviene un rango plausible por combustible que los marque como advertencia?
