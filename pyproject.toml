@@ -10,7 +10,7 @@ dependencies = [
     "pydantic>=2.14.4",
     "pydantic-settings>=2.6",
     "tenacity>=9.2.1",
-    "typer>=0.15",
+    "typer>=0.29.5",
     "tzdata>=2026.6",
 ]
 
