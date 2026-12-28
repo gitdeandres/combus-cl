@@ -1,10 +1,14 @@
 name: Ingest
 
+# Sin `schedule`: GitHub omitía la mayoría de las ejecuciones horarias. La dispara cada hora el
+# Worker de Cloudflare de scheduler/.
 on:
-  schedule:
-    - cron: "7 * * * *" # cada hora, en el minuto 7 (evita la congestión de las horas en punto)
   workflow_dispatch:
     inputs:
+      automated:
+        description: "Lo marca el programador externo; respeta INGEST_ENABLED"
+        type: boolean
+        default: false
       reprocess:
         description: "Procesar aunque el payload no haya cambiado"
         type: boolean
@@ -24,8 +28,8 @@ concurrency:
 
 jobs:
   ingest:
-    # Interruptor: las ejecuciones programadas solo corren con la variable INGEST_ENABLED=true.
-    if: github.event_name != 'schedule' || vars.INGEST_ENABLED == 'true'
+    # Interruptor: las ejecuciones automáticas solo corren con la variable INGEST_ENABLED=true.
+    if: ${{ !inputs.automated || vars.INGEST_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

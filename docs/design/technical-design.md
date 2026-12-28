@@ -47,7 +47,7 @@ El volumen es pequeño (un ciclo completo cabe en memoria y se procesa en segund
 | D5 | **`psycopg` 3 contra la conexión Postgres de Supabase**, SQL explícito, sin ORM | Ver §5.5 | API REST de Supabase (supabase-py), SQLAlchemy ORM |
 | D6 | Estructura en un único DDL (`db/schema.sql`); cambios posteriores como migraciones SQL numeradas en `db/migrations/` | Una sola fuente de verdad, sin herramienta de migraciones adicional | Alembic, DBML |
 | D7 | **Snapshot completo en cada corrida** (full refresh) | La API no ofrece filtro por fecha; 3 MB no justifica complejidad incremental | Sync incremental |
-| D8 | Programación con **GitHub Actions `schedule`** | Cero infraestructura | Cron en VM, Airflow |
+| D8 | Ejecución en **GitHub Actions**, disparada cada hora por un **Cron Trigger de Cloudflare Workers** | Sin servidores; el `schedule` de GitHub omitía la mayoría de las corridas horarias | `schedule` de GitHub, cron en VM, Airflow |
 | D9 | **Supabase** (PostgreSQL gestionado) en producción; Docker Compose con PostGIS en local | Decisión del proyecto; PostGIS disponible | Neon, servidor propio |
 | D10 | Nunca borrar estaciones: se **desactivan** | Preserva el historial de precios y las FK | `ON DELETE CASCADE` hacia el historial |
 | D11 | Se usa **DDL** y no DBML | Es ejecutable tal cual; DBML exigiría un paso de traducción | DBML |
@@ -242,8 +242,8 @@ Evitan que una respuesta parcial o corrupta del CNE desactive o reemplace datos 
 
 - **Red**: timeout de 30 s de conexión y 120 s de lectura; hasta 4 reintentos con backoff exponencial y jitter para `5xx`, `429` y errores de conexión. `401` → relogin una sola vez.
 - **Logging**: `structlog` en JSON, con `run_id` en cada línea.
-- **Alertas**: el job de GitHub Actions falla con exit code ≠ 0 → GitHub notifica por correo. Además, `combus health` verifica que la última corrida exitosa (`succeeded` o `skipped_unchanged`, que también prueba que se descargó y comparó el payload) tenga menos de 3 h, medido con el reloj de la base. Se ejecuta como último paso de `ingest.yml` y como comprobación independiente (`health.yml`, cada 3 h), que detecta ejecuciones programadas que GitHub haya omitido.
-- **Límite de las alertas**: si GitHub desactiva *todos* los workflows programados (p. ej. por 60 días sin actividad), nada avisa. Un heartbeat externo (un servicio que espere un ping de cada corrida) cerraría ese hueco; no está en v1.
+- **Alertas**: el job de GitHub Actions falla con exit code ≠ 0 → GitHub notifica por correo. Además, `combus health` verifica que la última corrida exitosa (`succeeded` o `skipped_unchanged`, que también prueba que se descargó y comparó el payload) tenga menos de 3 h, medido con el reloj de la base. Se ejecuta como último paso de `ingest.yml` y como comprobación independiente (`health.yml`, cada 3 h), que detecta que el programador externo dejó de disparar (Worker caído o token vencido).
+- **Límite de las alertas**: si GitHub desactiva los workflows programados que quedan (health y backup) (p. ej. por 60 días sin actividad), nada avisa. Un heartbeat externo (un servicio que espere un ping de cada corrida) cerraría ese hueco; no está en v1.
 - **Métricas**: las columnas de `ingestion_run` bastan en v1 (consultables con SQL).
 
 ## 10. Seguridad y privacidad
@@ -262,7 +262,7 @@ No hay documentación oficial de límites ni de términos de uso. Mientras no se
 - **`429` y `5xx`**: se respeta `Retry-After` (segundos o fecha HTTP) con un tope de 60 s; sin esa cabecera se usa el backoff propio.
 - **Sin redistribución**: los datos son de uso interno. No se publica una API ni un conjunto de datos derivado hasta aclarar los términos de uso con el CNE.
 - **Credenciales propias**: cuenta propia del proyecto, solo en secrets, sin compartirlas. Un `401/403` en el login no se reintenta: se corta y se alerta, en lugar de insistir.
-- **Interruptor**: las ejecuciones programadas solo corren con la variable de repositorio `INGEST_ENABLED=true`; ponerla en `false` detiene el tráfico al CNE de inmediato, sin tocar código.
+- **Interruptor**: las ejecuciones automáticas solo corren con la variable de repositorio `INGEST_ENABLED=true`; ponerla en `false` detiene el tráfico al CNE de inmediato, sin tocar código.
 
 ### Repositorio público
 
@@ -311,9 +311,10 @@ combus-cl/
 │   └── test_guards.py          # límites de las guardas
 ├── .github/workflows/
 │   ├── ci.yml                  # ruff + pyright + pytest + verificación de bootstrap.sql
-│   ├── ingest.yml              # cron cada hora + combus health
+│   ├── ingest.yml              # disparado cada hora + combus health
 │   ├── health.yml              # chequeo independiente cada 3 h
 │   └── backup.yml              # pg_dump semanal a bucket privado, con restauración de prueba
+├── scheduler/                  # Worker de Cloudflare que dispara ingest.yml
 └── docs/                       # design/technical-design.md y operations.md
 ```
 
@@ -332,8 +333,8 @@ CI en cada PR: `ruff check`, `ruff format --check`, `pyright` (modo estricto), `
 
 ## 13. Programación y despliegue
 
-- **Frecuencia inicial: cada hora** (`cron: '7 * * * *'`, minuto no redondo para evitar la congestión de GitHub). Es configurable; si el CNE actualiza con menos frecuencia, el corto circuito por hash hace que las corridas redundantes sean casi gratis.
-- Las ejecuciones programadas de GitHub pueden retrasarse minutos y se desactivan tras 60 días sin actividad en el repositorio. Se acepta para v1; si la puntualidad pasa a ser crítica, migrar el job a un contenedor con cron.
+- **Frecuencia inicial: cada hora** (`crons = ["7 * * * *"]` en `scheduler/wrangler.toml`). Es configurable; si el CNE actualiza con menos frecuencia, el corto circuito por hash hace que las corridas redundantes sean casi gratis.
+- **Programador externo**: el `schedule` de GitHub ejecutó solo 48 de unas 271 corridas horarias (mediana entre corridas: 5,8 h), así que `ingest.yml` se dispara por `workflow_dispatch` desde un Worker (`scheduler/`), con un token limitado a este repositorio y al permiso Actions. `health.yml` y `backup.yml` siguen con `schedule`: toleran retrasos y Health vigila al Worker de forma independiente. GitHub los desactiva tras 60 días sin actividad en el repositorio.
 - **Estructura de la base**: `combus migrate` deja la base al día en una sola transacción, con un lock consultivo contra ejecuciones simultáneas.
   - *Base vacía*: aplica `db/schema.sql` (siempre el estado final) y marca como aplicadas todas las migraciones existentes, porque ya están reflejadas en él. `schema.sql` contiene solo estructura: el schema `combus` y PostGIS (`db/prerequisites.sql`) requieren privilegios, así que o los deja listos `db/bootstrap.sql` (producción) o `migrate` los crea si faltan y corre como administrador (local, CI).
   - *Base inicializada*: aplica en orden las migraciones numeradas pendientes de `db/migrations/`, registradas en `schema_migration`. Si una falla, se revierte todo.
@@ -379,7 +380,8 @@ CI en cada PR: `ruff check`, `ruff format --check`, `pyright` (modo estricto), `
 | Pérdida de historial | Irrecuperable | Respaldo semanal obligatorio a un bucket privado, con restauración de prueba en cada ejecución (§13) |
 | Repositorio público: logs y artifacts visibles | Exposición de datos de conexión o redistribución de datos | Errores de conexión sanitizados; respaldos fuera de Actions; muestras reales no versionadas (§10) |
 | El plan gratuito de Supabase pausa proyectos inactivos y tiene cuotas | Corte de la base | La ingesta horaria genera actividad; verificar condiciones vigentes al crear el proyecto y vigilar el tamaño |
-| Cron de Actions impuntual | Datos con retraso de minutos | Aceptado en v1 |
+| Cron de Actions impuntual | Corridas omitidas durante horas | Ingest se dispara desde Cloudflare; Health y Backup toleran el retraso |
+| Token del programador vencido o Worker caído | La ingesta se detiene sin corridas fallidas | `health.yml` alerta; renovación en `docs/operations.md` |
 
 ## 16. Decisiones sobre las preguntas abiertas
 
