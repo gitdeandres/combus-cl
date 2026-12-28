@@ -59,7 +59,7 @@ Variables (no secretas, visibles):
 | Nombre | Contenido |
 |---|---|
 | `CNE_BASE_URL`, `CNE_LOGIN_PATH`, `CNE_STATIONS_PATH` | URL base y rutas de la API (no están fijadas en el código) |
-| `INGEST_ENABLED` | `true` para activar la ingesta y el chequeo de salud programados |
+| `INGEST_ENABLED` | `true` para activar la ingesta automática y el chequeo de salud programado |
 
 ```bash
 gh secret set CNE_EMAIL
@@ -70,7 +70,7 @@ gh variable set CNE_LOGIN_PATH --body '/…'
 gh variable set CNE_STATIONS_PATH --body '/…'
 ```
 
-Antes de activar el cron, prueba una vez a mano: **Actions → Ingest → Run workflow**. Si termina en verde, activa lo programado:
+Antes de activar lo automático, prueba una vez a mano: **Actions → Ingest → Run workflow**. Si termina en verde, actívalo:
 
 ```bash
 gh variable set INGEST_ENABLED --body true
@@ -96,6 +96,23 @@ El repositorio es público: los respaldos **no** pueden ir a artifacts de Action
 
 5. Lánzalo una vez a mano (**Actions → Backup → Run workflow**). El workflow descarga el dump, **lo restaura en una base de prueba** y verifica que tenga estaciones antes de subirlo.
 
+### 1.5 Programador externo (Cloudflare Workers)
+
+El Worker de `scheduler/` dispara `ingest.yml` cada hora. Requiere que `ingest.yml` con el input `automated` ya esté en `main`.
+
+1. En GitHub, crea un token *fine-grained* (**Settings → Developer settings**): solo el repositorio `combus-cl`, permiso **Actions: Read and write** y un vencimiento que puedas recordar.
+2. Con una cuenta de Cloudflare (plan gratuito), desde `scheduler/`:
+
+   ```bash
+   npx wrangler@4 login
+   npx wrangler@4 deploy
+   npx wrangler@4 secret put GITHUB_TOKEN   # pega el token cuando lo pida
+   ```
+
+3. Tras el siguiente minuto 7, comprueba que aparezca la corrida en **Actions → Ingest**. Si no, revisa los errores en el panel de Cloudflare (**Workers → combus-scheduler → Logs**).
+
+Para renovar el token, crea uno nuevo y repite `secret put`. Para cambiar la frecuencia, edita `crons` en `scheduler/wrangler.toml` y vuelve a desplegar.
+
 ## 2. Operación
 
 | Necesidad | Cómo |
@@ -119,7 +136,7 @@ WHERE status = 'succeeded'
 GROUP BY 1 ORDER BY 1;
 ```
 
-Con el resultado se decide si la frecuencia horaria se mantiene o se reduce (cambiando el `cron` de `ingest.yml`).
+Con el resultado se decide si la frecuencia horaria se mantiene o se reduce (cambiando `crons` en `scheduler/wrangler.toml`).
 
 ## 3. Restaurar un respaldo
 
@@ -146,5 +163,5 @@ Usa un `pg_restore` de versión igual o superior a la del servidor. Después de 
 | `Ingesta fallida: OperationalError (sqlstate …)` | `DATABASE_URL` incorrecta o proyecto pausado. El detalle se omite de los logs públicos; reprodúcelo en local para verlo |
 | `CneAuthError` | Credenciales del CNE rechazadas. No se reintenta; revisa los secretos |
 | `GuardError: … caída de más del 20 %` o `… filas son inválidas` | Respuesta parcial o cambio de contrato del CNE. No se modificó ningún dato; revisa `ingestion_error` de esa corrida |
-| `combus health` falla | Hace más de 3 h sin corrida exitosa: revisa si `INGEST_ENABLED` está en `true` y si GitHub omitió ejecuciones |
+| `combus health` falla | Hace más de 3 h sin corrida exitosa: revisa si `INGEST_ENABLED` está en `true`, los logs del Worker y que su token no haya vencido |
 | Supabase pausó el proyecto | Reactívalo desde su panel; la ingesta horaria evita la pausa por inactividad |
