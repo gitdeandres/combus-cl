@@ -367,7 +367,7 @@ CI en cada PR: `ruff check`, `ruff format --check`, `pyright` (modo estricto), `
 | **2. Cliente + modelos** | Login, descarga, validación de una muestra | La muestra pasa la validación; tests de reintentos |
 | **3. Normalización + carga** | `combus ingest` contra Postgres local | 2.ª corrida del mismo payload = 0 cambios; 1.817 estaciones y 8.833 precios cargados |
 | **4. Historial + guardas** | §5.4 y §8 | Tests de caída de volumen y de cambio de precio |
-| **5. Producción** | `User-Agent` y `Retry-After`; `combus health`; `ingest.yml`, `health.yml` y `backup.yml`; `db/bootstrap.sql` y rol `combus_ingest`; `docs/operations.md`. *Puesta en marcha (requiere credenciales): proyecto Supabase, secretos y bucket* | 24 corridas seguidas exitosas contra Supabase y un respaldo restaurado y verificado |
+| **5. Producción** (cerrada) | `User-Agent` y `Retry-After`; `combus health`; `ingest.yml`, `health.yml` y `backup.yml`; `db/bootstrap.sql` y rol `combus_ingest`; `docs/operations.md`. *Puesta en marcha (requiere credenciales): proyecto Supabase, secretos y bucket* | 24 corridas seguidas exitosas contra Supabase y un respaldo restaurado y verificado |
 
 ## 15. Riesgos
 
@@ -395,4 +395,4 @@ CI en cada PR: `ruff check`, `ruff format --check`, `pyright` (modo estricto), `
 | **Permisos del rol `combus_ingest`** | Es propietario de las tablas, sin privilegios elevados. Lo prepara `db/bootstrap.sql` (§13) y lo verifica `test_roles.py` |
 | **Destino de los respaldos** | Bucket S3-compatible **privado**, no artifacts de Actions (el repositorio es público). Recomendado: Cloudflare R2 |
 
-**Pendiente (puesta en marcha):** crear el proyecto Supabase, configurar los secretos y variables de GitHub y el bucket, según `docs/operations.md`.
+**Puesta en marcha: completada** (fase 5 cerrada el 2026-12-29). Entre el 16 y el 28 de diciembre hubo 48 corridas programadas y 1 manual seguidas sin fallas contra Supabase, y los respaldos se restauraron y verificaron antes de subirse al bucket.
