@@ -34,7 +34,7 @@ packages = ["src/combus"]
 
 [tool.ruff]
 line-length = 100
-extend-exclude = [".agents", "docs"]
+extend-exclude = [".claude", "docs"]
 src = ["src", "tests"]
 
 [tool.ruff.lint]
