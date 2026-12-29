@@ -18,5 +18,5 @@ TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5433/postgres uv run 
 
 ## Convenciones
 
-- Python 3.13, gestión con `uv`. Ramas y commits convencionales (`feat:`, `fix:`, `chore:`…).
+- Python 3.13, gestión con `uv`. Commits convencionales; ramas `feat/`, `fix/`, `chore/`, `docs/`.
 - `docs/api-cne/` se mantiene local: no se commitea ni se ignora. Stagear siempre por ruta, nunca `git add .` / `-A`.
