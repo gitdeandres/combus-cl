@@ -36,6 +36,22 @@ El volumen es pequeño (un ciclo completo cabe en memoria y se procesa en segund
 
 **La ruta y el versionado de la API aún no son definitivos.** Por eso el código no los fija: la URL base, la ruta de login y la ruta de estaciones son configuración (`CNE_BASE_URL`, `CNE_LOGIN_PATH`, `CNE_STATIONS_PATH`), y la validación del contrato (§6) detecta cambios en el payload.
 
+### Precios que alternan (observado en producción, 2026-12-29)
+
+Con 13 días de historial, **76 estaciones** (4,2 %) y **452 series** alternan entre un precio base y otro más bajo: la serie baja y vuelve exactamente al mismo valor, al menos dos veces.
+
+| Marca | Estaciones | Series | Diferencia |
+|---|---|---|---|
+| Shell | 53 | 318 | $15 |
+| Shell | 21 | 126 | $6, $8, $10 o $12 |
+| Combustibles JRB | 2 | 8 | $30 |
+
+- **Es un piso**: la medición no cuenta las veces en que el precio bajo aparece dos o más veces seguidas.
+- **Volumen**: en la mayoría de las corridas cambian entre 444 y 465 precios, en línea con estas series. El historial crece muy por encima de las ~106 mil filas anuales estimadas en §13: unas 2.600 diarias entre el 16 y el 29 de diciembre, a unos 125 bytes por fila.
+- **Causa: desconocida.** En la serie revisada (`sh810104`, 93 asistido) la diferencia es siempre de $15, sin horario fijo. Hipótesis sin comprobar: el origen publica dos listas (p. ej. una con descuento) sobre el mismo registro.
+- **Decisión**: la ingesta no cambia y se guarda lo que entrega el CNE. Para una interfaz de consulta, el «precio actual» de estas series no es fiable por sí solo: conviene mostrar ambos valores.
+- **Pendiente**: comprobar en una estación qué es el precio bajo, consultar al CNE y revisar el tamaño de la base a fines de enero de 2027.
+
 ## 3. Decisiones clave
 
 | # | Decisión | Motivo | Alternativa descartada |
